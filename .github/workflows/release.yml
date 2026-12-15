@@ -75,8 +75,9 @@ jobs:
           v=${RELEASE_TAG:-v$(cat VERSION)}
           mkdir -p pkg/DEBIAN pkg/usr/bin pkg/usr/share/applications pkg/usr/share/doc/midi-osc dist
           install -m755 build/release/Midi-Osc pkg/usr/bin/midi-osc
+          install -Dm644 assets/midi-osc.png pkg/usr/share/icons/hicolor/256x256/apps/midi-osc.png
           cp LICENSE pkg/usr/share/doc/midi-osc/copyright
-          printf '%s\n' '[Desktop Entry]' 'Name=Midi<->Osc' 'Type=Application' 'Exec=midi-osc' 'Categories=AudioVideo;Audio;Midi;' > pkg/usr/share/applications/midi-osc.desktop
+          printf '%s\n' '[Desktop Entry]' 'Name=Midi<->Osc' 'Type=Application' 'Exec=midi-osc' 'Icon=midi-osc' 'Categories=AudioVideo;Audio;Midi;' > pkg/usr/share/applications/midi-osc.desktop
           mkdir debian
           touch debian/control
           deps=$(dpkg-shlibdeps --ignore-missing-info -O pkg/usr/bin/midi-osc | sed -n 's/^shlibs:Depends=//p')

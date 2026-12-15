@@ -1,3 +1,4 @@
+<p align="center"><img src="assets/midi-osc.png" width="92" alt=""></p>
 <h1 align="center">Midi&lt;-&gt;Osc</h1>
 <p align="center"><strong>Joue sur tes pads. Déclenche un son, une lumière ou un visuel.</strong><br>
 Un compagnon pour Interface-Z qui transforme les notes OSC en MIDI ou en messages OSC nommés.</p>
@@ -42,6 +43,8 @@ La jauge conserve la dernière vélocité. Le relâchement arrive avec `/OSCNOTE
 - **Exporter le mapping** conserve les affectations.
 
 ## Enregistrer et rejouer
+
+Coche **Boucle** puis clique sur **Lecture** pour répéter la prise entière, silences compris. Décoche **Boucle** pour terminer le tour en cours ou clique sur **Stop** pour arrêter immédiatement.
 
 Clique sur **REC**, joue, puis clique sur **Stop**. Après 30 secondes, la prise s’arrête automatiquement. Chaque prise non vide est sauvegardée dans le dossier **Documents → DrumBridge → Recordings**.
 

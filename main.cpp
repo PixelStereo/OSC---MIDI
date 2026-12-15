@@ -179,6 +179,8 @@ class Bridge : public QWidget {
   static constexpr int limit = 30000;
   int duration = 0, cursor = 0;
   QElapsedTimer clock;
+  QCheckBox *loopPlayback = new QCheckBox("Boucle");
+  qint64 cycleStart = 0;
   QTimer tick;
   QPushButton *rec = new QPushButton("● REC"),
               *play = new QPushButton("▶ Lecture"),
@@ -338,8 +340,9 @@ class Bridge : public QWidget {
   void displayTime() {
     bool recording = transport == Recording;
     int total = recording || take.empty() ? limit : duration;
-    int now = transport == Idle ? (take.empty() ? 0 : duration)
-                                : qMin<int>(clock.elapsed(), total);
+    int now = transport == Idle
+                  ? (take.empty() ? 0 : duration)
+                  : int(qMin<qint64>(clock.elapsed() - cycleStart, total));
     progress->setRange(0, total);
     progress->setValue(now);
     progress->setFormat(QString("%1 / %2 s    ·    %3 év.")
@@ -397,25 +400,37 @@ class Bridge : public QWidget {
       controls();
       return;
     }
+    cycleStart = 0;
     transport = Recording;
     clock.start();
     tick.start();
     controls();
   }
   void advance() {
-    int now = int(clock.elapsed());
+    qint64 now = clock.elapsed() - cycleStart;
     if (transport == Recording && now >= limit) {
       finish();
       return;
     }
     if (transport == Playing) {
-      while (cursor < take.size() && take[cursor].ms <= now) {
-        auto e = take[cursor++];
-        route(e.n, e.v, e.releaseVelocity);
-      }
+      auto playUntil = [this](qint64 position) {
+        while (cursor < take.size() && take[cursor].ms <= position) {
+          const auto &e = take[cursor++];
+          route(e.n, e.v, e.releaseVelocity);
+        }
+      };
+      playUntil(now);
       if (now >= duration) {
-        finish();
-        return;
+        if (!loopPlayback->isChecked()) {
+          finish();
+          return;
+        }
+        // Preserve the original clock phase, skipping missed cycles after
+        // sleep.
+        cycleStart += now - now % duration;
+        cursor = 0;
+        reset();
+        playUntil(now % duration);
       }
     }
     displayTime();
@@ -425,6 +440,7 @@ class Bridge : public QWidget {
       return;
     reset();
     cursor = 0;
+    cycleStart = 0;
     transport = Playing;
     clock.start();
     tick.start();
@@ -602,6 +618,9 @@ public:
     auto top = row();
     auto title = new QLabel(QApplication::applicationDisplayName());
     pxs::setRole(title, "title");
+    auto mark = new QLabel;
+    mark->setPixmap(QApplication::windowIcon().pixmap(QSize(34, 34)));
+    top->addWidget(mark);
     top->addWidget(title);
     top->addWidget(state);
     top->addStretch();
@@ -653,6 +672,9 @@ public:
     deck->addWidget(rec);
     deck->addWidget(play);
     deck->addWidget(stop);
+    loopPlayback->setToolTip(
+        "Répéter toute la prise. Décocher pour finir le tour en cours.");
+    deck->addWidget(loopPlayback);
     deck->addWidget(progress, 1);
     auto files = row();
     files->addWidget(openTake);
@@ -864,6 +886,26 @@ public:
     wait(100);
     if (!check("/kick") || sink.hasPendingDatagrams())
       return 14;
+    loopPlayback->setChecked(true);
+    play->click();
+    wait(duration + 35);
+    if (transport != Playing || !check("/kick") || !check("/snare") ||
+        !check("/kick", 0) || !check("/kick"))
+      return 34;
+    loopPlayback->setChecked(false);
+    wait(duration);
+    if (transport != Idle || !check("/snare") || !check("/kick", 0) ||
+        sink.hasPendingDatagrams())
+      return 35;
+    loopPlayback->setChecked(true);
+    play->click();
+    wait(25);
+    stop->click();
+    wait(duration + 20);
+    if (transport != Idle || !check("/kick") || sink.hasPendingDatagrams())
+      return 36;
+    loopPlayback->setChecked(false);
+    qInfo() << "Loop + finish cycle + stop OK";
     filter->setChecked(true);
     send(36, 9, -2);
     wait(5);
@@ -942,8 +984,10 @@ public:
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   app.setOrganizationName("PixelStereo");
-  // Qt uses the application name in temporary paths. Windows forbids angle brackets.
+  // Qt uses the application name in temporary paths. Windows forbids angle
+  // brackets.
   app.setApplicationName("Midi-Osc");
+  app.setWindowIcon(QIcon(":/assets/midi-osc.png"));
   app.setApplicationDisplayName("Midi<->Osc");
   app.setApplicationVersion(DRUMBRIDGE_VERSION);
   pxs::apply(app, pxs::graphite());
