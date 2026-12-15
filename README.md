@@ -4,7 +4,7 @@ Un compagnon pour Interface-Z qui transforme les notes OSC en MIDI ou en message
 
 <p align="center">
 <a href="https://github.com/PixelStereo/OSC---MIDI/actions/workflows/release.yml"><img alt="Compilation et tests" src="https://github.com/PixelStereo/OSC---MIDI/actions/workflows/release.yml/badge.svg"></a>
-<a href="LICENSE"><img alt="AGPL v3" src="https://img.shields.io/badge/licence-AGPL--3.0-504b46"></a>
+<a href="LICENSE"><img alt="AGPL v3" src="https://img.shields.io/badge/licence-AGPL--3.0-474747"></a>
 </p>
 
 <!-- release-downloads:start -->
