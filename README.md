@@ -1,4 +1,4 @@
-<h1 align="center">DrumBridge</h1>
+<h1 align="center">Midi&lt;-&gt;Osc</h1>
 <p align="center"><strong>Joue sur tes pads. Déclenche un son, une lumière ou un visuel.</strong><br>
 Un compagnon pour Interface-Z qui transforme les notes OSC en MIDI ou en messages OSC nommés.</p>
 
@@ -15,14 +15,18 @@ Les liens directs apparaîtront ici à la première publication complète.
 
 [Première frappe](#première-frappe) · [Enregistrer](#enregistrer-et-rejouer) · [Compiler](docs/build.md)
 
-![DrumBridge avec cinq notes actives sur les seize lignes du kit](docs/drumbridge.png)
+![Midi&lt;-&gt;Osc avec cinq notes actives sur les seize lignes du kit](docs/drumbridge.png)
 
 ## Première frappe
 
-1. Dans ton émetteur OSC, choisis l’adresse IP de l’ordinateur qui exécute DrumBridge et le port UDP **3002**. Sur la même machine, utilise **127.0.0.1**. Ferme le patch Max s’il occupe déjà ce port.
+1. Dans ton émetteur OSC, choisis l’adresse IP de l’ordinateur qui exécute Midi&lt;-&gt;Osc et le port UDP **3002**. Sur la même machine, utilise **127.0.0.1**. Ferme le patch Max s’il occupe déjà ce port.
 2. Vérifie le canal d’entrée **9**. L’application compare directement le nombre reçu. Les ports de la capture sont ceux de la démonstration.
-3. Choisis une sortie. En **OSC**, indique l’IP et le port du logiciel cible, par défaut `127.0.0.1:1234`. En **MIDI**, choisis un port disponible et un canal, par défaut le **10**. Sur macOS et Linux, tu peux sélectionner le port virtuel DrumBridge dans ton séquenceur. Sous Windows, sélectionne une sortie MIDI existante.
+3. Choisis une sortie. En **OSC**, indique l’IP et le port du logiciel cible, par défaut `127.0.0.1:1234`. En **MIDI**, choisis un port disponible et un canal, par défaut le **10**. Sur macOS et Linux, tu peux sélectionner le port virtuel Midi&lt;-&gt;Osc dans ton séquenceur. Sous Windows, sélectionne une sortie MIDI existante.
 4. Maintiens **Test** sur la ligne du kick, puis relâche. Tu dois voir la vélocité passer de 100 à 0.
+
+### Un canal MIDI par ligne
+
+Choisis un **Canal MIDI** de 1 à 16 pour chaque note. **Global** reprend le canal de sortie général, initialement 10. Par exemple, garde le kick sur le canal 10 et envoie la caisse claire sur le canal 2. Le mapping mémorise ces choix. Si tu changes le canal pendant une note, son relâchement reste sur le canal de départ.
 
 ### Un pad, une ligne
 
@@ -35,7 +39,7 @@ La jauge conserve la dernière vélocité. Le relâchement arrive avec `/OSCNOTE
 
 - **Learn** affecte la prochaine frappe à la ligne sélectionnée.
 - **Filtrer les répétitions** ignore les Note On identiques consécutifs par ligne. Laisse-le désactivé pour les roulements.
-- **Exporter le mapping** conserve les affectations. **Patch Max** restaure les 16 lignes d’origine.
+- **Exporter le mapping** conserve les affectations.
 
 ## Enregistrer et rejouer
 
@@ -45,7 +49,7 @@ Clique sur **REC**, joue, puis clique sur **Stop**. Après 30 secondes, la prise
 |---|---|
 | Sauver la prise | Copie JSON à l’emplacement choisi |
 | Ouvrir une prise puis Lecture | Rejoue les notes avec leur timing et le mapping actuel |
-| Exporter MIDI | Fichier .mid pour ton séquenceur, notes d’entrée avant filtrage et remapping, canal MIDI choisi |
+| Exporter MIDI | Fichier .mid pour ton séquenceur, notes de sortie et canaux du mapping actuel, notes non affectées sur le canal global |
 
 L’entrée live reste active pendant la lecture. L’export MIDI conserve les relâchements reçus. Les anciennes prises sans Note Off ne contiennent aucune durée de note.
 

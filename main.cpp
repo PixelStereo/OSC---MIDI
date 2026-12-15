@@ -38,7 +38,13 @@ struct Pad {
   QSpinBox *in, *out;
   QLineEdit *path;
   QProgressBar *meter;
+  QComboBox *midiChannel = new QComboBox;
+  QSet<int> held;
   int last = -1;
+  int channel(int fallback) const {
+    int selected = midiChannel->currentIndex();
+    return selected > 0 ? selected : fallback;
+  }
 };
 class Bridge : public QWidget {
   QUdpSocket input, output;
@@ -49,13 +55,13 @@ class Bridge : public QWidget {
   QComboBox *mode = new QComboBox, *device = new QComboBox;
   QCheckBox *filter = new QCheckBox("Filtrer les répétitions (change)");
   QLabel *state = pxs::pill(""), *info = new QLabel;
-  QTableWidget *table = new QTableWidget(0, 5);
+  QTableWidget *table = new QTableWidget(0, 6);
   QVector<Pad> pads;
   std::unique_ptr<midi::Output> cable;
   QSet<int> active;
   int learning = -1;
   bool testMode;
-  QSettings settings;
+  QSettings settings{"PixelStereo", "DrumBridge"};
   void bind() {
     input.close();
     bool ok =
@@ -70,6 +76,8 @@ class Bridge : public QWidget {
       for (int k : std::as_const(active))
         cable->send(msg::noteOff(k / 128, k % 128));
     active.clear();
+    for (auto &p : pads)
+      p.held.clear();
     for (auto &p : pads) {
       p.meter->setValue(0);
       p.last = -1;
@@ -77,6 +85,8 @@ class Bridge : public QWidget {
   }
   void release() {
     active.clear();
+    for (auto &p : pads)
+      p.held.clear();
     cable.reset();
   }
   void connectMidi() {
@@ -91,7 +101,7 @@ class Bridge : public QWidget {
     std::string err;
     bool ok = device->currentData().toBool()
                   ? cable->openVirtual(
-                        testMode ? "DrumBridgeTest" : "DrumBridge", &err)
+                        testMode ? "DrumBridgeTest" : "Midi<->Osc", &err)
                   : cable->open(device->currentText().toStdString(), &err);
     if (!ok) {
       cable.reset();
@@ -104,7 +114,7 @@ class Bridge : public QWidget {
     QSignalBlocker guard(device);
     device->clear();
     if (midi::virtualPorts())
-      device->addItem("DrumBridge (virtuel)", true);
+      device->addItem("Midi<->Osc (virtuel)", true);
     device->addItems(midi::qtNames(midi::outputNames()));
     if (device->findText(name) >= 0)
       device->setCurrentText(name);
@@ -139,13 +149,20 @@ class Bridge : public QWidget {
         info->setText("Sortie MIDI indisponible");
         return;
       }
-      int n = p.out->value(), c = mch->value(), k = 128 * c + n;
+      int n = p.out->value(), c = p.channel(mch->value()), k = 128 * c + n;
       if (v) {
         cable->send(msg::noteOn(c, n, v));
         active.insert(k);
+        p.held.insert(k);
       } else {
-        cable->send(offMessage(c, n, releaseVelocity));
-        active.remove(k);
+        // A channel edit while held must not redirect the matching release.
+        if (p.held.isEmpty())
+          p.held.insert(k);
+        for (int key : std::as_const(p.held)) {
+          cable->send(offMessage(key / 128, key % 128, releaseVelocity));
+          active.remove(key);
+        }
+        p.held.clear();
       }
       info->setText(QString("MIDI   %1   •   %2").arg(n).arg(v));
     }
@@ -177,7 +194,7 @@ class Bridge : public QWidget {
   bool unsaved = false;
   QString suggested(QString ext) {
     return QDir(folder).filePath(
-        "DrumBridge-" +
+        "Midi-Osc-" +
         QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss-zzz") + "." +
         ext);
   }
@@ -208,10 +225,20 @@ class Bridge : public QWidget {
       track.append(char(d & 127));
     };
     for (const auto &e : take) {
-      delta(e.ms);
-      track.append(char((e.v ? 0x90 : 0x80) | (mch->value() - 1)));
-      track.append(char(e.n));
-      track.append(char(e.v ? e.v : e.releaseVelocity));
+      auto writeNote = [&](int c, int n) {
+        delta(e.ms);
+        track.append(char((e.v ? 0x90 : 0x80) | (c - 1)));
+        track.append(char(n));
+        track.append(char(e.v ? e.v : e.releaseVelocity));
+      };
+      bool mapped = false;
+      for (const auto &pad : pads)
+        if (pad.in->value() == e.n) {
+          writeNote(pad.channel(mch->value()), pad.out->value());
+          mapped = true;
+        }
+      if (!mapped)
+        writeNote(mch->value(), e.n);
     }
     delta(duration);
     track += QByteArray::fromHex("ff2f00");
@@ -281,7 +308,7 @@ class Bridge : public QWidget {
     QString ext = midi ? "mid" : "json";
     QFileDialog dialog(
         this, midi ? "Exporter les notes MIDI" : "Sauver la prise", folder,
-        midi ? "MIDI (*.mid)" : "Prise DrumBridge (*.json)");
+        midi ? "MIDI (*.mid)" : "Prise Midi<->Osc (*.json)");
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setDefaultSuffix(ext);
     dialog.selectFile(QFileInfo(suggested(ext)).fileName());
@@ -455,6 +482,14 @@ class Bridge : public QWidget {
     table->insertRow(i);
     Pad p{number(r[0].toInt()), number(r[2].toInt()),
           new QLineEdit(r[1].toString()), new QProgressBar};
+    p.midiChannel->addItem("Global");
+    for (int c = 1; c <= 16; ++c)
+      p.midiChannel->addItem(QString::number(c));
+    p.midiChannel->setCurrentIndex(std::clamp(r.at(3).toInt(), 0, 16));
+    p.midiChannel->setToolTip(
+        "Canal MIDI de sortie · Global suit le canal général");
+    connect(p.midiChannel, &QComboBox::currentIndexChanged, this,
+            [this] { reset(); });
     pxs::setRole(p.path, "field");
     p.in->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     p.out->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -474,12 +509,13 @@ class Bridge : public QWidget {
     table->setCellWidget(i, 0, centered(p.in));
     table->setCellWidget(i, 1, centered(p.path));
     table->setCellWidget(i, 2, centered(p.out));
-    table->setCellWidget(i, 3, centered(p.meter));
-    table->setCellWidget(i, 4, centered(test));
+    table->setCellWidget(i, 3, centered(p.midiChannel));
+    table->setCellWidget(i, 4, centered(p.meter));
+    table->setCellWidget(i, 5, centered(test));
     pads.append(p);
     auto testNote = [this, test](int velocity) {
       for (int j = 0; j < pads.size(); ++j)
-        if (table->cellWidget(j, 4)->isAncestorOf(test))
+        if (table->cellWidget(j, 5)->isAncestorOf(test))
           hit(pads[j], velocity, true);
     };
     connect(test, &QPushButton::pressed, this, [testNote] { testNote(100); });
@@ -500,7 +536,8 @@ class Bridge : public QWidget {
   QByteArray save() {
     QJsonArray rows;
     for (auto &p : pads)
-      rows.append(QJsonArray{p.in->value(), p.path->text(), p.out->value()});
+      rows.append(QJsonArray{p.in->value(), p.path->text(), p.out->value(),
+                             p.midiChannel->currentIndex()});
     return QJsonDocument(rows).toJson();
   }
   void file(bool write) {
@@ -527,9 +564,11 @@ class Bridge : public QWidget {
     bool valid = d.isArray() && d.array().size() <= 512;
     for (auto v : d.array()) {
       auto a = v.toArray();
-      valid &= a.size() == 3 && a.at(1).toString().startsWith('/') &&
-               a.at(0).toInt(-1) >= 0 && a.at(0).toInt() <= 127 &&
-               a.at(2).toInt(-1) >= 0 && a.at(2).toInt() <= 127;
+      valid &= (a.size() == 3 || (a.size() == 4 && a.at(3).toInt(-1) >= 0 &&
+                                  a.at(3).toInt() <= 16)) &&
+               a.at(1).toString().startsWith('/') && a.at(0).toInt(-1) >= 0 &&
+               a.at(0).toInt() <= 127 && a.at(2).toInt(-1) >= 0 &&
+               a.at(2).toInt() <= 127;
     }
     if (valid)
       load(d.array());
@@ -539,8 +578,8 @@ class Bridge : public QWidget {
 
 public:
   Bridge(bool testing) : testMode(testing) {
-    setWindowTitle("DrumBridge");
-    resize(828, 884);
+    setWindowTitle(QApplication::applicationDisplayName());
+    resize(918, 884);
     for (auto line : {address, host}) {
       pxs::setRole(line, "field");
       line->setFixedHeight(28);
@@ -561,7 +600,7 @@ public:
       connect(b, &QPushButton::clicked, this, fn);
     };
     auto top = row();
-    auto title = new QLabel("DrumBridge");
+    auto title = new QLabel(QApplication::applicationDisplayName());
     pxs::setRole(title, "title");
     top->addWidget(title);
     top->addWidget(state);
@@ -627,11 +666,11 @@ public:
             [this] { chooseSave(true); });
     connect(openTake, &QPushButton::clicked, this, [this] {
       auto path = QFileDialog::getOpenFileName(this, "Ouvrir une prise", folder,
-                                               "Prise DrumBridge (*.json)");
+                                               "Prise Midi<->Osc (*.json)");
       if (!path.isEmpty() && replaceTake() && !readTake(path))
         QMessageBox::warning(
             this, "Lecture impossible",
-            "Fichier inaccessible ou prise DrumBridge invalide.");
+            "Fichier inaccessible ou prise Midi<->Osc invalide.");
     });
     tick.setTimerType(Qt::PreciseTimer);
     tick.setInterval(2);
@@ -648,12 +687,13 @@ public:
     pxs::setButtonColor(play, pxs::current().ok);
     pxs::setRole(progress, "signalMeter");
     table->setHorizontalHeaderLabels(
-        {"Note IN", "Adresse OSC", "Note OUT", "Vélocité", ""});
+        {"Note IN", "Adresse OSC", "Note OUT", "Canal MIDI", "Vélocité", ""});
     table->verticalHeader()->hide();
     table->verticalHeader()->setDefaultSectionSize(34);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    table->setColumnWidth(3, 154);
-    table->setColumnWidth(4, 78);
+    table->setColumnWidth(3, 108);
+    table->setColumnWidth(4, 142);
+    table->setColumnWidth(5, 78);
     table->setShowGrid(false);
     layout->addWidget(table);
     auto bar = row();
@@ -684,13 +724,6 @@ public:
           if (p.meter->value() > 0)
             hit(p, 0, true);
       silence();
-    });
-    button(bottom, "Patch Max", [this] {
-      if (QMessageBox::question(
-              this, "Patch Max",
-              "Remplacer le mapping par les 16 notes du patch ?") ==
-          QMessageBox::Yes)
-        load(defaults());
     });
     if (testing) {
       port->setValue(49302);
@@ -848,6 +881,13 @@ public:
       return 27;
     stop->click();
     qInfo() << "REC + replay + stop OK";
+    pads[0].midiChannel->setCurrentIndex(16);
+    pads[1].midiChannel->setCurrentIndex(1);
+    load(QJsonDocument::fromJson(save()).array());
+    if (pads[1].channel(10) != 1 || pads[2].channel(10) != 10 ||
+        !midiFile().contains(QByteArray::fromHex("9f2465")) ||
+        !midiFile().contains(QByteArray::fromHex("8f242a")))
+      return 31;
     if (qApp->arguments().contains("--portable"))
       return 0;
     mode->setCurrentIndex(1);
@@ -867,16 +907,26 @@ public:
     wait(100);
     std::vector<unsigned char> bytes;
     receiver.getMessage(&bytes);
-    if (bytes != msg::noteOn(10, 36, 101))
+    if (bytes != msg::noteOn(16, 36, 101))
       return 9;
     receiver.getMessage(&bytes);
     if (!bytes.empty())
       return 28;
+    pads[0].midiChannel->setCurrentIndex(3);
     wait(100);
     receiver.getMessage(&bytes);
-    if (bytes != offMessage(10, 36, 42))
+    if (bytes != offMessage(16, 36, 42))
       return 10;
-    qInfo() << "MIDI OK";
+    send(38);
+    send(38, 9, 0);
+    wait(30);
+    receiver.getMessage(&bytes);
+    if (bytes != msg::noteOn(1, 38, 101))
+      return 32;
+    receiver.getMessage(&bytes);
+    if (bytes != offMessage(1, 38, 0))
+      return 33;
+    qInfo() << "MIDI channels + held note + export OK";
     if (qApp->arguments().contains("--full")) {
       mode->setCurrentIndex(0);
       rec->click();
@@ -892,11 +942,12 @@ public:
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   app.setOrganizationName("PixelStereo");
-  app.setApplicationName("DrumBridge");
+  app.setApplicationName("Midi<->Osc");
+  app.setApplicationDisplayName("Midi<->Osc");
   app.setApplicationVersion(DRUMBRIDGE_VERSION);
   pxs::apply(app, pxs::graphite());
   bool verify = app.arguments().contains("--self-test");
-  midi::setClientName(verify ? "DrumBridgeTest" : "DrumBridge");
+  midi::setClientName(verify ? "DrumBridgeTest" : "Midi<->Osc");
   Bridge bridge(verify);
   if (verify)
     return bridge.verify();

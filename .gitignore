@@ -3,3 +3,5 @@ DrumBridge.app/
 
 graphify-out/
 .DS_Store
+
+/Midi<->Osc.app/

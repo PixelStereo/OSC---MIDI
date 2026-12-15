@@ -11,15 +11,18 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDRUMBRIDGE_VERSION=
 cmake --build "$build" --target DrumBridge --parallel "${JOBS:-4}"
 ctest --test-dir "$build" --output-on-failure
 if [[ $(uname -s) == Darwin ]]; then
-  app="$build/DrumBridge.app"
+  app="$build/Midi-Osc.app"
   plugins="$(qmake -query QT_INSTALL_PLUGINS)"
   mkdir -p "$app/Contents/PlugIns/platforms"
   cocoa="$app/Contents/PlugIns/platforms/libqcocoa.dylib"
   cp "$plugins/platforms/libqcocoa.dylib" "$cocoa"
   macdeployqt "$app" -no-plugins -executable="$cocoa" -always-overwrite
+  plutil -replace CFBundleName -string 'Midi<->Osc' "$app/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string 'Midi<->Osc' "$app/Contents/Info.plist"
   codesign --force --deep --sign - "$app"
   codesign --verify --deep --strict "$app"
-  echo "$app"
+  ditto "$app" "$build/Midi<->Osc.app"
+  echo "$build/Midi<->Osc.app"
 else
-  echo "$build/DrumBridge"
+  echo "$build/Midi-Osc"
 fi

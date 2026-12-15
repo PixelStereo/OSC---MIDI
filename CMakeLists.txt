@@ -16,7 +16,7 @@ add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 add_executable(DrumBridge MACOSX_BUNDLE WIN32 main.cpp)
 target_link_libraries(DrumBridge PRIVATE pxs::theme pxs::widgets Qt6::Widgets Qt6::Network pxs::midi pxs-core::osc)
 target_include_directories(DrumBridge PRIVATE third_party/pxs-qt/third_party/pxs-core/third_party/rtmidi)
-set_target_properties(DrumBridge PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.DrumBridge
+set_target_properties(DrumBridge PROPERTIES OUTPUT_NAME "Midi-Osc" MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.DrumBridge
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}" MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 target_compile_definitions(DrumBridge PRIVATE DRUMBRIDGE_VERSION="${PROJECT_VERSION}")
 enable_testing()

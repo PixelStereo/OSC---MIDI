@@ -31,7 +31,7 @@ jobs:
         run: |
           ./build.sh
           mkdir dist
-          ditto -c -k --keepParent build/release/DrumBridge.app "dist/DrumBridge-${{ matrix.platform }}-${RELEASE_TAG:-dev}.zip"
+          ditto -c -k --keepParent 'build/release/Midi<->Osc.app' "dist/Midi-Osc-${{ matrix.platform }}-${RELEASE_TAG:-dev}.zip"
       - name: Build and package Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -44,10 +44,10 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory package, dist
-          Copy-Item build/Release/DrumBridge.exe, LICENSE, README.md package/
-          windeployqt --release --no-translations package/DrumBridge.exe
+          Copy-Item build/Release/Midi-Osc.exe, LICENSE, README.md package/
+          windeployqt --release --no-translations package/Midi-Osc.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Compress-Archive -Path package/* -DestinationPath "dist/DrumBridge-windows-x64-v$v.zip"
+          Compress-Archive -Path package/* -DestinationPath "dist/Midi-Osc-windows-x64-v$v.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.platform }}
@@ -73,18 +73,18 @@ jobs:
         run: |
           ./build.sh
           v=${RELEASE_TAG:-v$(cat VERSION)}
-          mkdir -p pkg/DEBIAN pkg/usr/bin pkg/usr/share/applications pkg/usr/share/doc/drumbridge dist
-          install -m755 build/release/DrumBridge pkg/usr/bin/drumbridge
-          cp LICENSE pkg/usr/share/doc/drumbridge/copyright
-          printf '%s\n' '[Desktop Entry]' 'Name=DrumBridge' 'Type=Application' 'Exec=drumbridge' 'Categories=AudioVideo;Audio;Midi;' > pkg/usr/share/applications/drumbridge.desktop
+          mkdir -p pkg/DEBIAN pkg/usr/bin pkg/usr/share/applications pkg/usr/share/doc/midi-osc dist
+          install -m755 build/release/Midi-Osc pkg/usr/bin/midi-osc
+          cp LICENSE pkg/usr/share/doc/midi-osc/copyright
+          printf '%s\n' '[Desktop Entry]' 'Name=Midi<->Osc' 'Type=Application' 'Exec=midi-osc' 'Categories=AudioVideo;Audio;Midi;' > pkg/usr/share/applications/midi-osc.desktop
           mkdir debian
           touch debian/control
-          deps=$(dpkg-shlibdeps --ignore-missing-info -O pkg/usr/bin/drumbridge | sed -n 's/^shlibs:Depends=//p')
+          deps=$(dpkg-shlibdeps --ignore-missing-info -O pkg/usr/bin/midi-osc | sed -n 's/^shlibs:Depends=//p')
           test -n "$deps"
-          printf '%s\n' 'Package: drumbridge' "Version: ${v#v}" "Architecture: $(dpkg --print-architecture)" 'Maintainer: PixelStereo <noreply@github.com>' "Depends: $deps, qt6-qpa-plugins" 'Description: Route OSC drum notes to OSC or MIDI' > pkg/DEBIAN/control
-          dpkg-deb --root-owner-group --build pkg "dist/DrumBridge-linux-${{ matrix.arch }}-$v.deb"
+          printf '%s\n' 'Package: midi-osc' "Version: ${v#v}" "Architecture: $(dpkg --print-architecture)" 'Maintainer: PixelStereo <noreply@github.com>' "Depends: $deps, qt6-qpa-plugins" 'Description: Route OSC drum notes to OSC or MIDI' > pkg/DEBIAN/control
+          dpkg-deb --root-owner-group --build pkg "dist/Midi-Osc-linux-${{ matrix.arch }}-$v.deb"
           apt-get install -y ./dist/*.deb
-          QT_QPA_PLATFORM=offscreen drumbridge --self-test --portable
+          QT_QPA_PLATFORM=offscreen midi-osc --self-test --portable
       - uses: actions/upload-artifact@v4
         with:
           name: package-linux-${{ matrix.arch }}
@@ -107,12 +107,12 @@ jobs:
           for platform in macos-arm64 macos-x64 windows-x64 linux-x64 linux-arm64; do
             ext=zip
             if [[ "$platform" == linux-* ]]; then ext=deb; fi
-            test -s "dist/DrumBridge-$platform-$RELEASE_TAG.$ext"
+            test -s "dist/Midi-Osc-$platform-$RELEASE_TAG.$ext"
           done
-          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "DrumBridge $RELEASE_TAG"
+          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Midi<->Osc $RELEASE_TAG"
   downloads:
     needs: release
     permissions:
       contents: write
     uses: PixelStereo/pxs-qt/.github/workflows/release-downloads.yml@v0.37.1
-    with: {app: DrumBridge, platforms: "mac,win,linux,rpi", pxs-ref: v0.37.1}
+    with: {app: Midi-Osc, platforms: "mac,win,linux,rpi", pxs-ref: v0.37.1}

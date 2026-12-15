@@ -1,4 +1,4 @@
-# Compiler DrumBridge
+# Compiler Midi&lt;-&gt;Osc
 
 Git, CMake 3.21+, Ninja, C++20 et Qt 6.4+ avec Widgets et Network. Le sous-module pxs-qt fournit pxs-core et RtMidi. Le dépôt ne dépend pas d’autres dossiers installés à côté.
 
@@ -8,14 +8,14 @@ Sur Debian 12 ou Raspberry Pi OS 64 bits, installer build-essential, git, cmake,
     cd OSC---MIDI
     ./build.sh
 
-Le script lance les tests puis produit build/release/DrumBridge.app ou build/release/DrumBridge. Utiliser JOBS=2 sur un Pi à mémoire limitée. Pour tester le MIDI virtuel sur Mac, lancer build/release/DrumBridge.app/Contents/MacOS/DrumBridge --self-test --full.
+Le script lance les tests puis produit `build/release/Midi<->Osc.app` ou `build/release/Midi-Osc`. Utiliser JOBS=2 sur un Pi à mémoire limitée. Pour tester le MIDI virtuel sur Mac, lancer `'build/release/Midi<->Osc.app/Contents/MacOS/Midi-Osc' --self-test --full`.
 
 Sous Windows, ouvrir une invite Visual Studio 2022 avec le répertoire Qt MSVC dans CMAKE_PREFIX_PATH et ses binaires dans PATH.
 
     cmake -S . -B build -A x64
     cmake --build build --config Release --target DrumBridge
     ctest --test-dir build -C Release --output-on-failure
-    windeployqt --release build/Release/DrumBridge.exe
+    windeployqt --release build/Release/Midi-Osc.exe
 
 ## Publication
 
