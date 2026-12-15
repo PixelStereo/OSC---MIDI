@@ -52,8 +52,8 @@ class Bridge : public QWidget {
   QTableWidget *table = new QTableWidget(0, 5);
   QVector<Pad> pads;
   std::unique_ptr<midi::Output> cable;
-  QHash<int, int> active;
-  int serial = 0, learning = -1;
+  QSet<int> active;
+  int learning = -1;
   bool testMode;
   QSettings settings;
   void bind() {
@@ -65,10 +65,17 @@ class Bridge : public QWidget {
                       : "Port indisponible");
     pxs::setPillState(state, ok ? "ok" : "bad");
   }
-  void release() {
+  void silence() {
     if (cable)
-      for (int k : active.keys())
+      for (int k : std::as_const(active))
         cable->send(msg::noteOff(k / 128, k % 128));
+    active.clear();
+    for (auto &p : pads) {
+      p.meter->setValue(0);
+      p.last = -1;
+    }
+  }
+  void release() {
     active.clear();
     cable.reset();
   }
@@ -76,9 +83,13 @@ class Bridge : public QWidget {
     release();
     if (!mode->currentIndex())
       return;
+    if (device->currentIndex() < 0) {
+      info->setText("Aucune sortie MIDI disponible");
+      return;
+    }
     cable = std::make_unique<midi::Output>();
     std::string err;
-    bool ok = device->currentIndex() == 0
+    bool ok = device->currentData().toBool()
                   ? cable->openVirtual(
                         testMode ? "DrumBridgeTest" : "DrumBridge", &err)
                   : cable->open(device->currentText().toStdString(), &err);
@@ -92,13 +103,19 @@ class Bridge : public QWidget {
     QString name = device->currentText();
     QSignalBlocker guard(device);
     device->clear();
-    device->addItem("DrumBridge (virtuel)");
+    if (midi::virtualPorts())
+      device->addItem("DrumBridge (virtuel)", true);
     device->addItems(midi::qtNames(midi::outputNames()));
     if (device->findText(name) >= 0)
       device->setCurrentText(name);
   }
-  void hit(Pad &p, int v, bool test = false) {
-    if (!test && filter->isChecked() && p.last == v)
+  static auto offMessage(int c, int n, int velocity) {
+    auto bytes = msg::noteOff(c, n);
+    bytes[2] = uint8_t(velocity);
+    return bytes;
+  }
+  void hit(Pad &p, int v, bool test = false, int releaseVelocity = 0) {
+    if (v && !test && filter->isChecked() && p.last == v)
       return;
     p.meter->setValue(v);
     if (mode->currentIndex() == 0) {
@@ -123,17 +140,12 @@ class Bridge : public QWidget {
         return;
       }
       int n = p.out->value(), c = mch->value(), k = 128 * c + n;
-      if (active.remove(k) || v == 0)
-        cable->send(msg::noteOff(c, n));
       if (v) {
         cable->send(msg::noteOn(c, n, v));
-        int id = active[k] = ++serial;
-        QTimer::singleShot(60, this, [this, k, id] {
-          if (active.value(k) == id) {
-            cable->send(msg::noteOff(k / 128, k % 128));
-            active.remove(k);
-          }
-        });
+        active.insert(k);
+      } else {
+        cable->send(offMessage(c, n, releaseVelocity));
+        active.remove(k);
       }
       info->setText(QString("MIDI   %1   •   %2").arg(n).arg(v));
     }
@@ -143,6 +155,7 @@ class Bridge : public QWidget {
 
   struct Event {
     int ms, n, v;
+    int releaseVelocity = 0;
   };
   QVector<Event> take, pending;
   enum Transport { Idle, Recording, Playing } transport = Idle;
@@ -170,8 +183,12 @@ class Bridge : public QWidget {
   }
   QByteArray jsonTake() const {
     QJsonArray rows;
-    for (auto e : take)
-      rows.append(QJsonArray{e.ms, e.n, e.v});
+    for (auto e : take) {
+      QJsonArray a{e.ms, e.n, e.v};
+      if (e.releaseVelocity)
+        a.append(e.releaseVelocity);
+      rows.append(a);
+    }
     return QJsonDocument(QJsonObject{{"format", "DrumBridge.take"},
                                      {"durationMs", duration},
                                      {"events", rows}})
@@ -190,33 +207,13 @@ class Bridge : public QWidget {
         track.append(char(128 | ((d >> 7) & 127)));
       track.append(char(d & 127));
     };
-    QMap<int, int> ends;
-    auto note = [&](int t, int n, int v) {
-      delta(t);
-      track.append(char((v ? 0x90 : 0x80) | (mch->value() - 1)));
-      track.append(char(n));
-      track.append(char(v));
-    };
-    auto flush = [&](int t) {
-      while (!ends.empty()) {
-        auto it = std::min_element(ends.begin(), ends.end());
-        if (it.value() > t)
-          break;
-        note(it.value(), it.key(), 0);
-        ends.erase(it);
-      }
-    };
-    for (auto e : take) {
-      flush(e.ms);
-      if (ends.remove(e.n) || !e.v)
-        note(e.ms, e.n, 0);
-      if (e.v) {
-        note(e.ms, e.n, e.v);
-        ends[e.n] = e.ms + 60;
-      }
+    for (const auto &e : take) {
+      delta(e.ms);
+      track.append(char((e.v ? 0x90 : 0x80) | (mch->value() - 1)));
+      track.append(char(e.n));
+      track.append(char(e.v ? e.v : e.releaseVelocity));
     }
-    flush(duration + 60);
-    delta(std::max(time, duration));
+    delta(duration);
     track += QByteArray::fromHex("ff2f00");
     QByteArray bytes =
         QByteArray::fromHex("4d546864000000060000000101f44d54726b");
@@ -261,7 +258,13 @@ class Bridge : public QWidget {
     for (auto row : rows) {
       auto a = row.toArray();
       Event e{a.at(0).toInt(-1), a.at(1).toInt(-1), a.at(2).toInt(-1)};
-      if (a.size() != 3 || e.ms < 0 || e.ms >= length ||
+      if (a.size() == 4) {
+        e.releaseVelocity = a[3].toInt(-1);
+        if (e.v != 0 || e.releaseVelocity < 0 || e.releaseVelocity > 127)
+          return false;
+      } else if (a.size() != 3)
+        return false;
+      if (e.ms < 0 || e.ms >= length ||
           (!candidate.empty() && e.ms < candidate.last().ms) || e.n < 0 ||
           e.n > 127 || e.v < 0 || e.v > 127)
         return false;
@@ -300,10 +303,10 @@ class Bridge : public QWidget {
     else
       event->accept();
   }
-  void route(int n, int v) {
+  void route(int n, int v, int releaseVelocity = 0) {
     for (auto &p : pads)
       if (p.in->value() == n)
-        hit(p, v);
+        hit(p, v, false, releaseVelocity);
   }
   void displayTime() {
     bool recording = transport == Recording;
@@ -381,7 +384,7 @@ class Bridge : public QWidget {
     if (transport == Playing) {
       while (cursor < take.size() && take[cursor].ms <= now) {
         auto e = take[cursor++];
-        route(e.n, e.v);
+        route(e.n, e.v, e.releaseVelocity);
       }
       if (now >= duration) {
         finish();
@@ -409,7 +412,10 @@ class Bridge : public QWidget {
                        data.size(), messages))
         continue;
       for (auto &m : messages) {
-        if (m.address != address->text().toStdString() || m.args.size() != 3)
+        const bool off = m.address == "/OSCNOTEOF";
+        if (off ? (m.args.size() != 2 && m.args.size() != 3)
+                : (m.address != address->text().toStdString() ||
+                   m.args.size() != 3))
           continue;
         auto arg = [&](int i) -> int {
           if (auto a = std::get_if<int32_t>(&m.args[i]))
@@ -419,23 +425,26 @@ class Bridge : public QWidget {
             return int(*a);
           return -1;
         };
-        int n = arg(1), v = arg(2);
-        if (arg(0) != channel->value() || n < 0 || n > 127 || v < 0 || v > 127)
+        int n = arg(1), velocity = m.args.size() == 3 ? arg(2) : 0;
+        if (velocity < 0 || velocity > 127)
+          continue;
+        int v = off ? 0 : velocity, rv = off ? velocity : 0;
+        if (arg(0) != channel->value() || n < 0 || n > 127)
           continue;
         if (transport == Recording) {
           int t = int(clock.elapsed());
           if (t < limit)
-            pending.append(Event{t, n, v});
+            pending.append(Event{t, n, v, rv});
           else
             finish();
         }
-        if (learning >= 0) {
+        if (learning >= 0 && v) {
           pads[learning].in->setValue(n);
           learning = -1;
           info->setText("Note apprise • " + QString::number(n));
           continue;
         }
-        route(n, v);
+        route(n, v, rv);
       }
     }
     if (input.hasPendingDatagrams())
@@ -468,11 +477,13 @@ class Bridge : public QWidget {
     table->setCellWidget(i, 3, centered(p.meter));
     table->setCellWidget(i, 4, centered(test));
     pads.append(p);
-    connect(test, &QPushButton::clicked, this, [this, test] {
+    auto testNote = [this, test](int velocity) {
       for (int j = 0; j < pads.size(); ++j)
         if (table->cellWidget(j, 4)->isAncestorOf(test))
-          hit(pads[j], 100, true);
-    });
+          hit(pads[j], velocity, true);
+    };
+    connect(test, &QPushButton::pressed, this, [testNote] { testNote(100); });
+    connect(test, &QPushButton::released, this, [testNote] { testNote(0); });
     connect(p.in, &QSpinBox::valueChanged, this, [this] { reset(); });
   }
   void reset() {
@@ -560,6 +571,7 @@ public:
     auto in = row();
     in->addWidget(new QLabel("Entrée OSC"));
     in->addWidget(address, 1);
+    in->addWidget(new QLabel("/OSCNOTEOF"));
     in->addWidget(new QLabel("Port"));
     in->addWidget(port);
     in->addWidget(new QLabel("Canal"));
@@ -666,6 +678,13 @@ public:
     bar->addWidget(filter);
     auto bottom = row();
     bottom->addWidget(info, 1);
+    button(bottom, "Relâcher les notes", [this] {
+      if (!mode->currentIndex())
+        for (auto &p : pads)
+          if (p.meter->value() > 0)
+            hit(p, 0, true);
+      silence();
+    });
     button(bottom, "Patch Max", [this] {
       if (QMessageBox::question(
               this, "Patch Max",
@@ -673,13 +692,6 @@ public:
           QMessageBox::Yes)
         load(defaults());
     });
-    auto timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [this] {
-      for (auto &p : pads)
-        if (p.meter->value())
-          p.meter->setValue(qMax(0, p.meter->value() - 8));
-    });
-    timer->start(35);
     if (testing) {
       port->setValue(49302);
       dest->setValue(49124);
@@ -724,8 +736,11 @@ public:
     if (!input.isValid() || !sink.bind(QHostAddress::LocalHost, 49124,
                                        QUdpSocket::DontShareAddress))
       return 1;
-    auto send = [&](int n, int c = 9) {
-      auto b = osc::encode({"/OSCNOTEON", "iii", {c, n, 101}});
+    auto send = [&](int n, int c = 9, int off = -1) {
+      auto b = off == -2 ? osc::encode({"/OSCNOTEOF", "ii", {c, n}})
+                         : osc::encode({off < 0 ? "/OSCNOTEON" : "/OSCNOTEOF",
+                                        "iii",
+                                        {c, n, off < 0 ? 101 : off}});
       sink.writeDatagram((const char *)b.data(), b.size(),
                          QHostAddress::LocalHost, 49302);
       if (input.waitForReadyRead(100))
@@ -770,6 +785,7 @@ public:
     send(36);
     wait(85);
     send(38);
+    send(36, 9, 42);
     wait(20);
     stop->click();
     auto original = jsonTake();
@@ -787,27 +803,27 @@ public:
     auto fileBytes = file.readAll();
     if (!fileBytes.startsWith("MThd") ||
         !fileBytes.contains(QByteArray::fromHex("992465")) ||
-        !fileBytes.contains(QByteArray::fromHex("892400")) ||
+        !fileBytes.contains(QByteArray::fromHex("89242a")) ||
         !fileBytes.endsWith(QByteArray::fromHex("ff2f00")))
       return 24;
     qInfo() << "Save + reload + MIDI file OK";
-    if (take.size() != 2 || take[1].ms - take[0].ms < 70)
+    if (take.size() != 3 || take[1].ms - take[0].ms < 70)
       return 11;
     while (sink.hasPendingDatagrams())
       sink.receiveDatagram();
     play->click();
     wait(35);
-    auto check = [&](std::string path) {
+    auto check = [&](std::string path, int value = 101) {
       if (!sink.hasPendingDatagrams())
         return false;
-      auto b = osc::encode({path, "i", {101}});
+      auto b = osc::encode({path, "i", {value}});
       return sink.receiveDatagram().data() ==
              QByteArray((const char *)b.data(), b.size());
     };
     if (!check("/kick") || sink.hasPendingDatagrams())
       return 12;
     wait(120);
-    if (!check("/snare") || transport != Idle)
+    if (!check("/snare") || !check("/kick", 0) || transport != Idle)
       return 13;
     play->click();
     wait(25);
@@ -815,11 +831,25 @@ public:
     wait(100);
     if (!check("/kick") || sink.hasPendingDatagrams())
       return 14;
+    filter->setChecked(true);
+    send(36, 9, -2);
+    wait(5);
+    if (!check("/kick", 0))
+      return 25;
     rec->click();
     send(36);
-    wait(100);
+    wait(140);
+    if (!check("/kick") || sink.hasPendingDatagrams() ||
+        pads[0].meter->value() != 101)
+      return 26;
+    send(36, 9, 42);
+    wait(10);
+    if (!check("/kick", 0) || pads[0].meter->value() != 0)
+      return 27;
     stop->click();
     qInfo() << "REC + replay + stop OK";
+    if (qApp->arguments().contains("--portable"))
+      return 0;
     mode->setCurrentIndex(1);
     if (!cable) {
       qWarning() << info->text();
@@ -834,15 +864,17 @@ public:
       return 8;
     receiver.openPort(i);
     play->click();
-    QEventLoop loop;
-    QTimer::singleShot(200, &loop, &QEventLoop::quit);
-    loop.exec();
+    wait(100);
     std::vector<unsigned char> bytes;
     receiver.getMessage(&bytes);
     if (bytes != msg::noteOn(10, 36, 101))
       return 9;
     receiver.getMessage(&bytes);
-    if (bytes != msg::noteOff(10, 36))
+    if (!bytes.empty())
+      return 28;
+    wait(100);
+    receiver.getMessage(&bytes);
+    if (bytes != offMessage(10, 36, 42))
       return 10;
     qInfo() << "MIDI OK";
     if (qApp->arguments().contains("--full")) {
@@ -861,6 +893,7 @@ int main(int argc, char **argv) {
   QApplication app(argc, argv);
   app.setOrganizationName("PixelStereo");
   app.setApplicationName("DrumBridge");
+  app.setApplicationVersion(DRUMBRIDGE_VERSION);
   pxs::apply(app, pxs::graphite());
   bool verify = app.arguments().contains("--self-test");
   midi::setClientName(verify ? "DrumBridgeTest" : "DrumBridge");

@@ -1,0 +1,118 @@
+name: Build, test and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, platform: macos-arm64}
+          - {runner: macos-15-intel, platform: macos-x64}
+          - {runner: windows-2022, platform: windows-x64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {submodules: recursive, persist-credentials: false}
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
+      - name: Build and package macOS
+        if: runner.os == 'macOS'
+        run: |
+          ./build.sh
+          mkdir dist
+          ditto -c -k --keepParent build/release/DrumBridge.app "dist/DrumBridge-${{ matrix.platform }}-${RELEASE_TAG:-dev}.zip"
+      - name: Build and package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = if ($env:RELEASE_TAG) { $env:RELEASE_TAG.TrimStart('v') } else { (Get-Content VERSION -Raw).Trim() }
+          cmake -S . -B build -A x64 "-DDRUMBRIDGE_VERSION=$v"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target DrumBridge --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory package, dist
+          Copy-Item build/Release/DrumBridge.exe, LICENSE, README.md package/
+          windeployqt --release --no-translations package/DrumBridge.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive -Path package/* -DestinationPath "dist/DrumBridge-windows-x64-v$v.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+  debian:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: x64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build qt6-base-dev libqt6opengl6-dev libasound2-dev dpkg-dev
+      - uses: actions/checkout@v4
+        with: {submodules: recursive, persist-credentials: false}
+      - name: Build, test and install Debian package
+        shell: bash
+        run: |
+          ./build.sh
+          v=${RELEASE_TAG:-v$(cat VERSION)}
+          mkdir -p pkg/DEBIAN pkg/usr/bin pkg/usr/share/applications pkg/usr/share/doc/drumbridge dist
+          install -m755 build/release/DrumBridge pkg/usr/bin/drumbridge
+          cp LICENSE pkg/usr/share/doc/drumbridge/copyright
+          printf '%s\n' '[Desktop Entry]' 'Name=DrumBridge' 'Type=Application' 'Exec=drumbridge' 'Categories=AudioVideo;Audio;Midi;' > pkg/usr/share/applications/drumbridge.desktop
+          mkdir debian
+          touch debian/control
+          deps=$(dpkg-shlibdeps --ignore-missing-info -O pkg/usr/bin/drumbridge | sed -n 's/^shlibs:Depends=//p')
+          test -n "$deps"
+          printf '%s\n' 'Package: drumbridge' "Version: ${v#v}" "Architecture: $(dpkg --print-architecture)" 'Maintainer: PixelStereo <noreply@github.com>' "Depends: $deps, qt6-qpa-plugins" 'Description: Route OSC drum notes to OSC or MIDI' > pkg/DEBIAN/control
+          dpkg-deb --root-owner-group --build pkg "dist/DrumBridge-linux-${{ matrix.arch }}-$v.deb"
+          apt-get install -y ./dist/*.deb
+          QT_QPA_PLATFORM=offscreen drumbridge --self-test --portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, debian]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: 'package-*', path: dist, merge-multiple: true}
+      - name: Publish the complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for platform in macos-arm64 macos-x64 windows-x64 linux-x64 linux-arm64; do
+            ext=zip
+            if [[ "$platform" == linux-* ]]; then ext=deb; fi
+            test -s "dist/DrumBridge-$platform-$RELEASE_TAG.$ext"
+          done
+          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "DrumBridge $RELEASE_TAG"
+  downloads:
+    needs: release
+    permissions:
+      contents: write
+    uses: PixelStereo/pxs-qt/.github/workflows/release-downloads.yml@v0.37.1
+    with: {app: DrumBridge, platforms: "mac,win,linux,rpi", pxs-ref: v0.37.1}

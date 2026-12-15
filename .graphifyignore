@@ -1,0 +1,3 @@
+build/
+*.app/
+third_party/

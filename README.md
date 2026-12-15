@@ -1,31 +1,52 @@
-# OSC---MIDI · DrumBridge
+<h1 align="center">DrumBridge</h1>
+<p align="center"><strong>Joue sur tes pads. Déclenche un son, une lumière ou un visuel.</strong><br>
+Un compagnon pour Interface-Z qui transforme les notes OSC en MIDI ou en messages OSC nommés.</p>
 
-Compagnon du logiciel Interface-Z. DrumBridge reçoit les frappes en OSC et les transmet en MIDI ou en OSC.
+<p align="center">
+<a href="https://github.com/PixelStereo/OSC---MIDI/actions/workflows/release.yml"><img alt="Compilation et tests" src="https://github.com/PixelStereo/OSC---MIDI/actions/workflows/release.yml/badge.svg"></a>
+<a href="LICENSE"><img alt="AGPL v3" src="https://img.shields.io/badge/licence-AGPL--3.0-504b46"></a>
+</p>
 
-Ouvrir DrumBridge.app. Fermer le patch Max s’il utilise déjà le port UDP 3002.
-Entrée OSC sur toutes les interfaces IPv4, à utiliser sur un réseau de confiance.
-Format attendu : /OSCNOTEON 9 36 105 (canal, note, vélocité entière 0–127).
-Le canal entrant est comparé tel quel. Sortie OSC par défaut vers 127.0.0.1:1234.
-Pour le MIDI, choisir MIDI puis le port virtuel DrumBridge ou un périphérique.
-Canal MIDI 10 par défaut, durée 60 ms, vélocité zéro = Note Off.
+<!-- release-downloads:start -->
+[**Téléchargements**](https://github.com/PixelStereo/OSC---MIDI/releases) · macOS Intel et Apple Silicon · Windows x64 · Linux x64 · Raspberry Pi 64 bits
 
-Sélectionner une ligne puis Learn. La frappe suivante remplace sa note entrante sans être envoyée.
-Test envoie une vélocité de 100 sans filtrage. Le filtre ignore une vélocité identique à la précédente sur la même ligne.
-Exporter et importer concernent les lignes JSON [note, adresse, note de sortie].
-Les réglages et lignes sont mémorisés à la fermeture. Le mode de sortie démarre toujours sur OSC.
+Les liens directs apparaîtront ici à la première publication complète.
+<!-- release-downloads:end -->
 
-## Compilation
-Placer pxs-core (avec RtMidi) et pxs-qt à côté de ce dossier. Qt 6, CMake, Ninja et C++20 requis.
+[Première frappe](#première-frappe) · [Enregistrer](#enregistrer-et-rejouer) · [Compiler](docs/build.md)
 
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build build
-    build/DrumBridge.app/Contents/MacOS/DrumBridge --self-test
+![DrumBridge avec cinq notes actives sur les seize lignes du kit](docs/drumbridge.png)
 
-Le test utilise les ports locaux 49302 et 49124 et une source MIDI virtuelle temporaire.
+## Première frappe
 
-## Enregistrement
-REC capture jusqu’à 30 secondes de notes et vélocités OSC du canal sélectionné, avant mapping et filtre. Stop termine la prise ou arrête la lecture. Lecture rejoue les événements avec leur timing et les réglages actuels. L’entrée live reste active.
+1. Dans ton émetteur OSC, choisis l’adresse IP de l’ordinateur qui exécute DrumBridge et le port UDP **3002**. Sur la même machine, utilise **127.0.0.1**. Ferme le patch Max s’il occupe déjà ce port.
+2. Vérifie le canal d’entrée **9**. L’application compare directement le nombre reçu. Les ports de la capture sont ceux de la démonstration.
+3. Choisis une sortie. En **OSC**, indique l’IP et le port du logiciel cible, par défaut `127.0.0.1:1234`. En **MIDI**, choisis un port disponible et un canal, par défaut le **10**. Sur macOS et Linux, tu peux sélectionner le port virtuel DrumBridge dans ton séquenceur. Sous Windows, sélectionne une sortie MIDI existante.
+4. Maintiens **Test** sur la ligne du kick, puis relâche. Tu dois voir la vélocité passer de 100 à 0.
 
-Chaque prise non vide est sauvegardée à l’arrêt dans ~/Documents/DrumBridge/Recordings avec un nom daté. Le JSON contient la durée et les événements [millisecondes, note, vélocité]. Sauver la prise crée une copie à l’emplacement choisi. Ouvrir une prise puis Lecture rejoue ce JSON avec le mapping actuel.
+### Un pad, une ligne
 
-Exporter MIDI crée un fichier .mid avec les notes entrantes avant mapping et filtre, sur le canal MIDI de sortie (10 par défaut). Le tempo de référence de 120 BPM conserve le timing en millisecondes. Les notes durent 60 ms au maximum. Les commandes de mapping restent indépendantes.
+| Entrée OSC | Sortie OSC | Sortie MIDI |
+|---|---|---|
+| `/OSCNOTEON 9 36 105` | `/kick 105` | Note On · 36 · 105 |
+| `/OSCNOTEOF 9 36 42` | `/kick 0` | Note Off · 36 · 42 |
+
+La jauge conserve la dernière vélocité. Le relâchement arrive avec `/OSCNOTEOF` (vélocité facultative) ou un Note On de vélocité zéro. Aucun délai ne coupe la note. Si l’émetteur envoie seulement les Note On ou si une prise s’arrête avant le relâchement, utilise **Relâcher les notes** avant de changer de destination.
+
+- **Learn** affecte la prochaine frappe à la ligne sélectionnée.
+- **Filtrer les répétitions** ignore les Note On identiques consécutifs par ligne. Laisse-le désactivé pour les roulements.
+- **Exporter le mapping** conserve les affectations. **Patch Max** restaure les 16 lignes d’origine.
+
+## Enregistrer et rejouer
+
+Clique sur **REC**, joue, puis clique sur **Stop**. Après 30 secondes, la prise s’arrête automatiquement. Chaque prise non vide est sauvegardée dans le dossier **Documents → DrumBridge → Recordings**.
+
+| Commande | Résultat |
+|---|---|
+| Sauver la prise | Copie JSON à l’emplacement choisi |
+| Ouvrir une prise puis Lecture | Rejoue les notes avec leur timing et le mapping actuel |
+| Exporter MIDI | Fichier .mid pour ton séquenceur, notes d’entrée avant filtrage et remapping, canal MIDI choisi |
+
+L’entrée live reste active pendant la lecture. L’export MIDI conserve les relâchements reçus. Les anciennes prises sans Note Off ne contiennent aucune durée de note.
+
+[Compilation et publication](docs/build.md) · [Formats OSC et évolutions envisagées](docs/routing.md) · [Signaler un problème](https://github.com/PixelStereo/OSC---MIDI/issues)
