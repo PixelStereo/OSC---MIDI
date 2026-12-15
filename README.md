@@ -1,4 +1,6 @@
-# DrumBridge
+# OSC---MIDI · DrumBridge
+
+Compagnon du logiciel Interface-Z. DrumBridge reçoit les frappes en OSC et les transmet en MIDI ou en OSC.
 
 Ouvrir DrumBridge.app. Fermer le patch Max s’il utilise déjà le port UDP 3002.
 Entrée OSC sur toutes les interfaces IPv4, à utiliser sur un réseau de confiance.
