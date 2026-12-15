@@ -20,3 +20,5 @@ Sous Windows, ouvrir une invite Visual Studio 2022 avec le répertoire Qt MSVC d
 ## Publication
 
 Le workflow release.yml teste les PR et main. Un tag vMAJEUR.MINEUR.CORRECTIF déclenche la publication après validation des cinq paquets. Le workflow partagé de PixelStereo actualise ensuite les liens de téléchargement et VERSION. Les archives macOS sont signées localement et ne sont pas notariées.
+
+Si le chemin contient des chevrons, ./build.sh place les fichiers de travail CMake dans le cache utilisateur (~/Library/Caches/Midi-Osc sur macOS). Le chemin de sortie reste inchangé.
