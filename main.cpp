@@ -154,6 +154,152 @@ class Bridge : public QWidget {
               *play = new QPushButton("▶ Lecture"),
               *stop = new QPushButton("■ Stop");
   QProgressBar *progress = new QProgressBar;
+  QPushButton *saveTake = new QPushButton("Sauver la prise…"),
+              *openTake = new QPushButton("Ouvrir une prise…"),
+              *exportMidi = new QPushButton("Exporter MIDI…");
+  QLabel *fileName = new QLabel("Aucune prise");
+  QString folder =
+      QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
+      "/DrumBridge/Recordings";
+  bool unsaved = false;
+  QString suggested(QString ext) {
+    return QDir(folder).filePath(
+        "DrumBridge-" +
+        QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss-zzz") + "." +
+        ext);
+  }
+  QByteArray jsonTake() const {
+    QJsonArray rows;
+    for (auto e : take)
+      rows.append(QJsonArray{e.ms, e.n, e.v});
+    return QJsonDocument(QJsonObject{{"format", "DrumBridge.take"},
+                                     {"durationMs", duration},
+                                     {"events", rows}})
+        .toJson(QJsonDocument::Compact);
+  }
+  QByteArray midiFile() const {
+    // Format 0, 500 ticks per beat at 120 BPM gives one tick per ms.
+    QByteArray track = QByteArray::fromHex("00ff510307a120");
+    int time = 0;
+    auto delta = [&](int t) {
+      int d = t - time;
+      time = t;
+      if (d >= 16384)
+        track.append(char(128 | (d >> 14)));
+      if (d >= 128)
+        track.append(char(128 | ((d >> 7) & 127)));
+      track.append(char(d & 127));
+    };
+    QMap<int, int> ends;
+    auto note = [&](int t, int n, int v) {
+      delta(t);
+      track.append(char((v ? 0x90 : 0x80) | (mch->value() - 1)));
+      track.append(char(n));
+      track.append(char(v));
+    };
+    auto flush = [&](int t) {
+      while (!ends.empty()) {
+        auto it = std::min_element(ends.begin(), ends.end());
+        if (it.value() > t)
+          break;
+        note(it.value(), it.key(), 0);
+        ends.erase(it);
+      }
+    };
+    for (auto e : take) {
+      flush(e.ms);
+      if (ends.remove(e.n) || !e.v)
+        note(e.ms, e.n, 0);
+      if (e.v) {
+        note(e.ms, e.n, e.v);
+        ends[e.n] = e.ms + 60;
+      }
+    }
+    flush(duration + 60);
+    delta(std::max(time, duration));
+    track += QByteArray::fromHex("ff2f00");
+    QByteArray bytes =
+        QByteArray::fromHex("4d546864000000060000000101f44d54726b");
+    QDataStream out(&bytes, QIODevice::Append);
+    out << quint32(track.size());
+    bytes += track;
+    return bytes;
+  }
+  void labelFile(const QString &path) {
+    fileName->setText(fileName->fontMetrics().elidedText(
+        QFileInfo(path).fileName(), Qt::ElideMiddle, 260));
+    fileName->setToolTip(path);
+  }
+  bool writeTake(const QString &path, bool midi) {
+    QSaveFile f(path);
+    auto bytes = midi ? midiFile() : jsonTake();
+    if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() ||
+        !f.commit()) {
+      if (!testMode)
+        QMessageBox::warning(this, "Enregistrement impossible",
+                             path + "\n" + f.errorString());
+      return false;
+    }
+    if (!midi) {
+      unsaved = false;
+      labelFile(path);
+    } else
+      info->setText("MIDI exporté");
+    return true;
+  }
+  bool readTake(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 64000000)
+      return false;
+    auto o = QJsonDocument::fromJson(f.readAll()).object();
+    int length = o.value("durationMs").toInt(-1);
+    auto rows = o.value("events").toArray();
+    if (o.value("format").toString() != "DrumBridge.take" || length < 1 ||
+        length > limit || rows.empty())
+      return false;
+    QVector<Event> candidate;
+    for (auto row : rows) {
+      auto a = row.toArray();
+      Event e{a.at(0).toInt(-1), a.at(1).toInt(-1), a.at(2).toInt(-1)};
+      if (a.size() != 3 || e.ms < 0 || e.ms >= length ||
+          (!candidate.empty() && e.ms < candidate.last().ms) || e.n < 0 ||
+          e.n > 127 || e.v < 0 || e.v > 127)
+        return false;
+      candidate.append(e);
+    }
+    take.swap(candidate);
+    duration = length;
+    unsaved = false;
+    labelFile(path);
+    controls();
+    return true;
+  }
+  void chooseSave(bool midi) {
+    QString ext = midi ? "mid" : "json";
+    QFileDialog dialog(
+        this, midi ? "Exporter les notes MIDI" : "Sauver la prise", folder,
+        midi ? "MIDI (*.mid)" : "Prise DrumBridge (*.json)");
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix(ext);
+    dialog.selectFile(QFileInfo(suggested(ext)).fileName());
+    if (dialog.exec() == QDialog::Accepted)
+      writeTake(dialog.selectedFiles().first(), midi);
+  }
+  bool replaceTake() {
+    return !unsaved ||
+           QMessageBox::question(this, "Prise non sauvegardée",
+                                 "Abandonner la prise non sauvegardée ?",
+                                 QMessageBox::Yes | QMessageBox::No,
+                                 QMessageBox::No) == QMessageBox::Yes;
+  }
+  void closeEvent(QCloseEvent *event) override {
+    if (transport != Idle)
+      finish();
+    if (!replaceTake())
+      event->ignore();
+    else
+      event->accept();
+  }
   void route(int n, int v) {
     for (auto &p : pads)
       if (p.in->value() == n)
@@ -172,6 +318,9 @@ class Bridge : public QWidget {
                             .arg(recording ? pending.size() : take.size()));
   }
   void controls() {
+    saveTake->setEnabled(transport == Idle && !take.empty());
+    exportMidi->setEnabled(transport == Idle && !take.empty());
+    openTake->setEnabled(transport == Idle);
     rec->setEnabled(transport == Idle);
     play->setEnabled(transport == Idle && !take.empty());
     stop->setEnabled(transport != Idle);
@@ -189,6 +338,17 @@ class Bridge : public QWidget {
         take.swap(pending);
         pending.clear();
         info->setText("Prise prête");
+        {
+          unsaved = true;
+          fileName->setText("Prise non sauvegardée");
+          fileName->setToolTip({});
+          QDir().mkpath(folder);
+          QString path = suggested("json");
+          if (QFile::exists(path))
+            path = QDir(folder).filePath(
+                QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json");
+          writeTake(path, false);
+        }
       } else
         info->setText("Aucun événement reçu");
     }
@@ -203,6 +363,10 @@ class Bridge : public QWidget {
     }
     pending.clear();
     learning = -1;
+    if (!replaceTake()) {
+      controls();
+      return;
+    }
     transport = Recording;
     clock.start();
     tick.start();
@@ -365,7 +529,7 @@ class Bridge : public QWidget {
 public:
   Bridge(bool testing) : testMode(testing) {
     setWindowTitle("DrumBridge");
-    resize(828, 844);
+    resize(828, 884);
     for (auto line : {address, host}) {
       pxs::setRole(line, "field");
       line->setFixedHeight(28);
@@ -391,8 +555,8 @@ public:
     top->addWidget(title);
     top->addWidget(state);
     top->addStretch();
-    button(top, "Importer", [this] { file(false); });
-    button(top, "Exporter", [this] { file(true); });
+    button(top, "Importer le mapping", [this] { file(false); });
+    button(top, "Exporter le mapping", [this] { file(true); });
     auto in = row();
     in->addWidget(new QLabel("Entrée OSC"));
     in->addWidget(address, 1);
@@ -439,6 +603,24 @@ public:
     deck->addWidget(play);
     deck->addWidget(stop);
     deck->addWidget(progress, 1);
+    auto files = row();
+    files->addWidget(openTake);
+    files->addWidget(saveTake);
+    files->addWidget(exportMidi);
+    fileName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    files->addWidget(fileName, 1);
+    connect(saveTake, &QPushButton::clicked, this,
+            [this] { chooseSave(false); });
+    connect(exportMidi, &QPushButton::clicked, this,
+            [this] { chooseSave(true); });
+    connect(openTake, &QPushButton::clicked, this, [this] {
+      auto path = QFileDialog::getOpenFileName(this, "Ouvrir une prise", folder,
+                                               "Prise DrumBridge (*.json)");
+      if (!path.isEmpty() && replaceTake() && !readTake(path))
+        QMessageBox::warning(
+            this, "Lecture impossible",
+            "Fichier inaccessible ou prise DrumBridge invalide.");
+    });
     tick.setTimerType(Qt::PreciseTimer);
     tick.setInterval(2);
     connect(&tick, &QTimer::timeout, this, [this] { advance(); });
@@ -579,6 +761,10 @@ public:
       QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
       loop.exec();
     };
+    QTemporaryDir tmp;
+    if (!tmp.isValid())
+      return 20;
+    folder = tmp.path();
     filter->setChecked(false);
     rec->click();
     send(36);
@@ -586,6 +772,25 @@ public:
     send(38);
     wait(20);
     stop->click();
+    auto original = jsonTake();
+    auto path = fileName->toolTip();
+    take.clear();
+    duration = 0;
+    if (!readTake(path) || jsonTake() != original)
+      return 21;
+    auto mid = folder + "/test.mid";
+    if (!writeTake(mid, true) || readTake(mid) || jsonTake() != original)
+      return 22;
+    QFile file(mid);
+    if (!file.open(QIODevice::ReadOnly))
+      return 23;
+    auto fileBytes = file.readAll();
+    if (!fileBytes.startsWith("MThd") ||
+        !fileBytes.contains(QByteArray::fromHex("992465")) ||
+        !fileBytes.contains(QByteArray::fromHex("892400")) ||
+        !fileBytes.endsWith(QByteArray::fromHex("ff2f00")))
+      return 24;
+    qInfo() << "Save + reload + MIDI file OK";
     if (take.size() != 2 || take[1].ms - take[0].ms < 70)
       return 11;
     while (sink.hasPendingDatagrams())

@@ -22,4 +22,8 @@ Placer pxs-core (avec RtMidi) et pxs-qt à côté de ce dossier. Qt 6, CMake, Ni
 Le test utilise les ports locaux 49302 et 49124 et une source MIDI virtuelle temporaire.
 
 ## Enregistrement
-REC capture jusqu’à 30 secondes de notes et vélocités OSC du canal sélectionné, avant mapping et filtre. Stop termine la prise ou arrête la lecture. Lecture rejoue les événements avec leur timing et les réglages actuels. L’entrée live reste active. Une seule prise en mémoire, remplacée à la prochaine prise non vide et perdue en quittant. Les boutons Test et les fichiers JSON ne concernent pas l’enregistrement.
+REC capture jusqu’à 30 secondes de notes et vélocités OSC du canal sélectionné, avant mapping et filtre. Stop termine la prise ou arrête la lecture. Lecture rejoue les événements avec leur timing et les réglages actuels. L’entrée live reste active.
+
+Chaque prise non vide est sauvegardée à l’arrêt dans ~/Documents/DrumBridge/Recordings avec un nom daté. Le JSON contient la durée et les événements [millisecondes, note, vélocité]. Sauver la prise crée une copie à l’emplacement choisi. Ouvrir une prise puis Lecture rejoue ce JSON avec le mapping actuel.
+
+Exporter MIDI crée un fichier .mid avec les notes entrantes avant mapping et filtre, sur le canal MIDI de sortie (10 par défaut). Le tempo de référence de 120 BPM conserve le timing en millisecondes. Les notes durent 60 ms au maximum. Les commandes de mapping restent indépendantes.
