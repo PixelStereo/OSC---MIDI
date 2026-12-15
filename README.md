@@ -1,3 +1,4 @@
+<p align="center"><img src="assets/midi-osc.png" width="92" alt=""></p>
 <h1 align="center">Midi&lt;-&gt;Osc</h1>
 <p align="center"><strong>Route MIDI notes from your Interface2 converter to the software you use.</strong><br>
 Receive note events over OSC. Send them to a MIDI port or give each note its own OSC address.</p>
