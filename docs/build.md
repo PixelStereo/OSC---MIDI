@@ -8,6 +8,8 @@ Sur Debian 12 ou Raspberry Pi OS 64 bits, installer build-essential, git, cmake,
     cd OSC---MIDI
     ./build.sh
 
+Le script affiche cinq étapes et ouvre l’application en cas de succès. Utiliser `./build.sh --no-open` ou `--no-run` pour compiler sans lancement. En CI, le lancement est automatiquement désactivé.
+
 Le script lance les tests puis produit `build/release/Midi<->Osc.app` ou `build/release/Midi-Osc`. Utiliser JOBS=2 sur un Pi à mémoire limitée. Pour tester le MIDI virtuel sur Mac, lancer `'build/release/Midi<->Osc.app/Contents/MacOS/Midi-Osc' --self-test --full`.
 
 Sous Windows, ouvrir une invite Visual Studio 2022 avec le répertoire Qt MSVC dans CMAKE_PREFIX_PATH et ses binaires dans PATH.

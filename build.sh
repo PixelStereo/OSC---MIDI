@@ -1,6 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+launch=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-open|--no-run) launch=0 ;;
+    --help|-h) echo "Usage: ./build.sh [--no-open | --no-run]"; exit 0 ;;
+    *) echo "Option inconnue : $arg" >&2; exit 2 ;;
+  esac
+done
+if [[ -n "${CI:-}" ]]; then launch=0; fi
+step=0
+build_step() {
+  step=$((step + 1))
+  printf '\n[%d/5] %s\n' "$step" "$1"
+}
+trap 'printf "\nÉchec à l’étape %d, ligne %d. Voir le message ci-dessus.\n" "$step" "$LINENO" >&2' ERR
+printf '\nMidi<->Osc · %s · Release\n' "$(uname -s)"
+build_step "Vérification des dépendances et du dossier de compilation"
 build="${BUILD_DIR:-build/release}"
 output="$build"
 source_dir="$PWD"
@@ -28,10 +45,14 @@ if [[ $(uname -s) == Darwin ]]; then
   mkdir -p "$build"
   opts+=("-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$(cd "$build" && pwd)/test-bin")
 fi
+build_step "Configuration CMake · $version"
 cmake -S "$source_dir" -B "$build" -G Ninja "${opts[@]}" -DCMAKE_BUILD_TYPE=Release -DDRUMBRIDGE_VERSION="$version"
+build_step "Compilation · ${JOBS:-4} tâches en parallèle"
 cmake --build "$build" --target DrumBridge --parallel "${JOBS:-4}"
+build_step "Tests de routage et d’enregistrement"
 ctest --test-dir "$build" --output-on-failure
 if [[ $(uname -s) == Darwin ]]; then
+  build_step "Assemblage, signature et vérification de l’application"
   # Deploy a fresh copy. macdeployqt rewrites plugin lookup and would
   # otherwise hide the Qt offscreen plugin on the next CTest run.
   stage=$(mktemp -d "$build/deploy.XXXXXXXX")
@@ -48,8 +69,19 @@ if [[ $(uname -s) == Darwin ]]; then
   codesign --force --deep --sign - "$app"
   codesign --verify --deep --strict "$app"
   ditto "$app" "$output/Midi<->Osc.app"
-  echo "$output/Midi<->Osc.app"
+  result="$output/Midi<->Osc.app"
+  codesign --verify --deep --strict "$result"
 else
+  build_step "Préparation de l’exécutable"
   if [[ "$output" != "$build" ]]; then cp "$build/Midi-Osc" "$output/"; fi
-  echo "$output/Midi-Osc"
+  result="$output/Midi-Osc"
+fi
+printf '\nCompilation réussie · %s\n' "$result"
+if [[ "$launch" == 1 ]]; then
+  printf 'Ouverture de Midi<->Osc…\n'
+  if [[ $(uname -s) == Darwin ]]; then
+    /usr/bin/open -n "$result"
+  else
+    "$result" &
+  fi
 fi
