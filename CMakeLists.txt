@@ -20,5 +20,6 @@ set_target_properties(DrumBridge PROPERTIES OUTPUT_NAME "Midi-Osc" MACOSX_BUNDLE
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}" MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 target_compile_definitions(DrumBridge PRIVATE DRUMBRIDGE_VERSION="${PROJECT_VERSION}")
 enable_testing()
-add_test(NAME routing COMMAND DrumBridge --self-test --portable)
+add_test(NAME routing COMMAND "${CMAKE_COMMAND}"
+  "-DAPP=$<TARGET_FILE:DrumBridge>" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test-routing.cmake")
 set_tests_properties(routing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)

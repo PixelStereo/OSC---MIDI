@@ -809,7 +809,7 @@ public:
       QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
       loop.exec();
     };
-    QTemporaryDir tmp;
+    QTemporaryDir tmp(QDir::temp().filePath("Midi-Osc-test-XXXXXX"));
     if (!tmp.isValid())
       return 20;
     folder = tmp.path();
@@ -942,7 +942,8 @@ public:
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   app.setOrganizationName("PixelStereo");
-  app.setApplicationName("Midi<->Osc");
+  // Qt uses the application name in temporary paths. Windows forbids angle brackets.
+  app.setApplicationName("Midi-Osc");
   app.setApplicationDisplayName("Midi<->Osc");
   app.setApplicationVersion(DRUMBRIDGE_VERSION);
   pxs::apply(app, pxs::graphite());
