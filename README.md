@@ -1,4 +1,4 @@
-# OSC---MIDI · DrumBridge
+# OSC <-> MIDI
 
 Compagnon du logiciel Interface-Z. DrumBridge reçoit les frappes en OSC et les transmet en MIDI ou en OSC.
 
