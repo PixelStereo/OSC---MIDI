@@ -1,0 +1,667 @@
+#include <Fields.h>
+#include <QtNetwork>
+#include <QtWidgets>
+#include <RtMidi.h>
+#include <cmath>
+#include <pxs/Midi.h>
+#include <pxs/Status.h>
+#include <pxs/Theme.h>
+#include <pxs/core/osc/codec.h>
+namespace osc = pxs::core::osc;
+namespace midi = pxs::midi;
+namespace msg = pxs::core::midi;
+
+QSpinBox *number(int value, int min = 0, int max = 127) {
+  auto s = new pxs::IntBox;
+  s->setRange(min, max);
+  s->setValue(value);
+  pxs::setRole(s, "field");
+  s->setFixedHeight(28);
+  s->setMinimumWidth(max > 127 ? 80 : 60);
+  s->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+  s->setAlignment(Qt::AlignCenter);
+  return s;
+}
+QJsonArray defaults() {
+  QJsonArray rows;
+  int notes[] = {36, 38, 40, 48, 50, 45, 47, 43,
+                 58, 44, 46, 49, 55, 51, 53, 59};
+  QStringList names =
+      QString("kick snare snare_rim tom tom_rim tom_med tom_med_rim tom_bass "
+              "tom_bass_rim hit hat crash crash_rim ride ride_rim ride_bell")
+          .split(' ');
+  for (int i = 0; i < 16; ++i)
+    rows.append(QJsonArray{notes[i], "/" + names[i], notes[i]});
+  return rows;
+}
+struct Pad {
+  QSpinBox *in, *out;
+  QLineEdit *path;
+  QProgressBar *meter;
+  int last = -1;
+};
+class Bridge : public QWidget {
+  QUdpSocket input, output;
+  QSpinBox *port = number(3002, 1, 65535), *channel = number(9, 0, 16),
+           *dest = number(1234, 1, 65535), *mch = number(10, 1, 16);
+  QLineEdit *address = new QLineEdit("/OSCNOTEON"),
+            *host = new QLineEdit("127.0.0.1");
+  QComboBox *mode = new QComboBox, *device = new QComboBox;
+  QCheckBox *filter = new QCheckBox("Filtrer les répétitions (change)");
+  QLabel *state = pxs::pill(""), *info = new QLabel;
+  QTableWidget *table = new QTableWidget(0, 5);
+  QVector<Pad> pads;
+  std::unique_ptr<midi::Output> cable;
+  QHash<int, int> active;
+  int serial = 0, learning = -1;
+  bool testMode;
+  QSettings settings;
+  void bind() {
+    input.close();
+    bool ok =
+        input.bind(testMode ? QHostAddress::LocalHost : QHostAddress::AnyIPv4,
+                   port->value(), QUdpSocket::DontShareAddress);
+    state->setText(ok ? "●  UDP " + QString::number(port->value())
+                      : "Port indisponible");
+    pxs::setPillState(state, ok ? "ok" : "bad");
+  }
+  void release() {
+    if (cable)
+      for (int k : active.keys())
+        cable->send(msg::noteOff(k / 128, k % 128));
+    active.clear();
+    cable.reset();
+  }
+  void connectMidi() {
+    release();
+    if (!mode->currentIndex())
+      return;
+    cable = std::make_unique<midi::Output>();
+    std::string err;
+    bool ok = device->currentIndex() == 0
+                  ? cable->openVirtual(
+                        testMode ? "DrumBridgeTest" : "DrumBridge", &err)
+                  : cable->open(device->currentText().toStdString(), &err);
+    if (!ok) {
+      cable.reset();
+      info->setText("MIDI indisponible • " + QString::fromStdString(err));
+    } else
+      info->setText("MIDI • " + device->currentText());
+  }
+  void refresh() {
+    QString name = device->currentText();
+    QSignalBlocker guard(device);
+    device->clear();
+    device->addItem("DrumBridge (virtuel)");
+    device->addItems(midi::qtNames(midi::outputNames()));
+    if (device->findText(name) >= 0)
+      device->setCurrentText(name);
+  }
+  void hit(Pad &p, int v, bool test = false) {
+    if (!test && filter->isChecked() && p.last == v)
+      return;
+    p.meter->setValue(v);
+    if (mode->currentIndex() == 0) {
+      QHostAddress ip(host->text().trimmed() == "localhost"
+                          ? "127.0.0.1"
+                          : host->text().trimmed());
+      QString a = p.path->text().trimmed();
+      if (ip.isNull() || !a.startsWith('/') || a.contains(' ')) {
+        info->setText("Vérifie l’IP et le chemin OSC");
+        return;
+      }
+      auto bytes = osc::encode({a.toStdString(), "i", {int32_t(v)}});
+      if (output.writeDatagram(reinterpret_cast<const char *>(bytes.data()),
+                               bytes.size(), ip, dest->value()) < 0) {
+        info->setText(output.errorString());
+        return;
+      }
+      info->setText(QString("OSC   %1   %2").arg(a).arg(v));
+    } else {
+      if (!cable) {
+        info->setText("Sortie MIDI indisponible");
+        return;
+      }
+      int n = p.out->value(), c = mch->value(), k = 128 * c + n;
+      if (active.remove(k) || v == 0)
+        cable->send(msg::noteOff(c, n));
+      if (v) {
+        cable->send(msg::noteOn(c, n, v));
+        int id = active[k] = ++serial;
+        QTimer::singleShot(60, this, [this, k, id] {
+          if (active.value(k) == id) {
+            cable->send(msg::noteOff(k / 128, k % 128));
+            active.remove(k);
+          }
+        });
+      }
+      info->setText(QString("MIDI   %1   •   %2").arg(n).arg(v));
+    }
+    if (!test)
+      p.last = v;
+  }
+
+  struct Event {
+    int ms, n, v;
+  };
+  QVector<Event> take, pending;
+  enum Transport { Idle, Recording, Playing } transport = Idle;
+  static constexpr int limit = 30000;
+  int duration = 0, cursor = 0;
+  QElapsedTimer clock;
+  QTimer tick;
+  QPushButton *rec = new QPushButton("● REC"),
+              *play = new QPushButton("▶ Lecture"),
+              *stop = new QPushButton("■ Stop");
+  QProgressBar *progress = new QProgressBar;
+  void route(int n, int v) {
+    for (auto &p : pads)
+      if (p.in->value() == n)
+        hit(p, v);
+  }
+  void displayTime() {
+    bool recording = transport == Recording;
+    int total = recording || take.empty() ? limit : duration;
+    int now = transport == Idle ? (take.empty() ? 0 : duration)
+                                : qMin<int>(clock.elapsed(), total);
+    progress->setRange(0, total);
+    progress->setValue(now);
+    progress->setFormat(QString("%1 / %2 s    ·    %3 év.")
+                            .arg(now / 1000., 0, 'f', 1)
+                            .arg(total / 1000., 0, 'f', 1)
+                            .arg(recording ? pending.size() : take.size()));
+  }
+  void controls() {
+    rec->setEnabled(transport == Idle);
+    play->setEnabled(transport == Idle && !take.empty());
+    stop->setEnabled(transport != Idle);
+    rec->setChecked(transport == Recording);
+    play->setChecked(transport == Playing);
+    rec->setText(transport == Recording ? "● REC…" : "● REC");
+    displayTime();
+  }
+  void finish() {
+    tick.stop();
+    if (transport == Recording) {
+      if (!pending.empty()) {
+        duration =
+            std::clamp(int(clock.elapsed()), pending.last().ms + 1, limit);
+        take.swap(pending);
+        pending.clear();
+        info->setText("Prise prête");
+      } else
+        info->setText("Aucun événement reçu");
+    }
+    transport = Idle;
+    controls();
+  }
+  void record() {
+    if (input.state() != QAbstractSocket::BoundState) {
+      info->setText("Port OSC indisponible");
+      controls();
+      return;
+    }
+    pending.clear();
+    learning = -1;
+    transport = Recording;
+    clock.start();
+    tick.start();
+    controls();
+  }
+  void advance() {
+    int now = int(clock.elapsed());
+    if (transport == Recording && now >= limit) {
+      finish();
+      return;
+    }
+    if (transport == Playing) {
+      while (cursor < take.size() && take[cursor].ms <= now) {
+        auto e = take[cursor++];
+        route(e.n, e.v);
+      }
+      if (now >= duration) {
+        finish();
+        return;
+      }
+    }
+    displayTime();
+  }
+  void replay() {
+    if (take.empty())
+      return;
+    reset();
+    cursor = 0;
+    transport = Playing;
+    clock.start();
+    tick.start();
+    controls();
+    advance();
+  }
+  void receive() {
+    for (int count = 0; count < 128 && input.hasPendingDatagrams(); ++count) {
+      auto data = input.receiveDatagram().data();
+      std::vector<osc::Message> messages;
+      if (!osc::decode(reinterpret_cast<const uint8_t *>(data.constData()),
+                       data.size(), messages))
+        continue;
+      for (auto &m : messages) {
+        if (m.address != address->text().toStdString() || m.args.size() != 3)
+          continue;
+        auto arg = [&](int i) -> int {
+          if (auto a = std::get_if<int32_t>(&m.args[i]))
+            return *a;
+          if (auto a = std::get_if<float>(&m.args[i]);
+              a && *a >= 0 && *a <= 127 && std::floor(*a) == *a)
+            return int(*a);
+          return -1;
+        };
+        int n = arg(1), v = arg(2);
+        if (arg(0) != channel->value() || n < 0 || n > 127 || v < 0 || v > 127)
+          continue;
+        if (transport == Recording) {
+          int t = int(clock.elapsed());
+          if (t < limit)
+            pending.append(Event{t, n, v});
+          else
+            finish();
+        }
+        if (learning >= 0) {
+          pads[learning].in->setValue(n);
+          learning = -1;
+          info->setText("Note apprise • " + QString::number(n));
+          continue;
+        }
+        route(n, v);
+      }
+    }
+    if (input.hasPendingDatagrams())
+      QTimer::singleShot(0, this, [this] { receive(); });
+  }
+  void add(QJsonArray r) {
+    int i = pads.size();
+    table->insertRow(i);
+    Pad p{number(r[0].toInt()), number(r[2].toInt()),
+          new QLineEdit(r[1].toString()), new QProgressBar};
+    pxs::setRole(p.path, "field");
+    p.in->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    p.out->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    p.meter->setFixedHeight(22);
+    pxs::setRole(p.meter, "signalMeter");
+    p.meter->setRange(0, 127);
+    p.meter->setValue(0);
+    p.meter->setFormat("%v");
+    auto test = new QPushButton("Test");
+    auto centered = [](QWidget *field) {
+      auto cell = new QWidget;
+      auto layout = new QHBoxLayout(cell);
+      layout->setContentsMargins(3, 3, 3, 3);
+      layout->addWidget(field);
+      return cell;
+    };
+    table->setCellWidget(i, 0, centered(p.in));
+    table->setCellWidget(i, 1, centered(p.path));
+    table->setCellWidget(i, 2, centered(p.out));
+    table->setCellWidget(i, 3, centered(p.meter));
+    table->setCellWidget(i, 4, centered(test));
+    pads.append(p);
+    connect(test, &QPushButton::clicked, this, [this, test] {
+      for (int j = 0; j < pads.size(); ++j)
+        if (table->cellWidget(j, 4)->isAncestorOf(test))
+          hit(pads[j], 100, true);
+    });
+    connect(p.in, &QSpinBox::valueChanged, this, [this] { reset(); });
+  }
+  void reset() {
+    for (auto &p : pads)
+      p.last = -1;
+  }
+  void load(QJsonArray rows) {
+    learning = -1;
+    table->setRowCount(0);
+    pads.clear();
+    for (auto r : rows)
+      add(r.toArray());
+  }
+  QByteArray save() {
+    QJsonArray rows;
+    for (auto &p : pads)
+      rows.append(QJsonArray{p.in->value(), p.path->text(), p.out->value()});
+    return QJsonDocument(rows).toJson();
+  }
+  void file(bool write) {
+    QString f = write ? QFileDialog::getSaveFileName(
+                            this, "Exporter", "Drums.json", "JSON (*.json)")
+                      : QFileDialog::getOpenFileName(this, "Importer", {},
+                                                     "JSON (*.json)");
+    if (f.isEmpty())
+      return;
+    if (write) {
+      QSaveFile out(f);
+      auto bytes = save();
+      if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() ||
+          !out.commit())
+        info->setText("Échec de l’écriture");
+      return;
+    }
+    QFile in(f);
+    if (!in.open(QIODevice::ReadOnly)) {
+      info->setText(in.errorString());
+      return;
+    }
+    auto d = QJsonDocument::fromJson(in.readAll());
+    bool valid = d.isArray() && d.array().size() <= 512;
+    for (auto v : d.array()) {
+      auto a = v.toArray();
+      valid &= a.size() == 3 && a.at(1).toString().startsWith('/') &&
+               a.at(0).toInt(-1) >= 0 && a.at(0).toInt() <= 127 &&
+               a.at(2).toInt(-1) >= 0 && a.at(2).toInt() <= 127;
+    }
+    if (valid)
+      load(d.array());
+    else
+      info->setText("Mapping invalide");
+  }
+
+public:
+  Bridge(bool testing) : testMode(testing) {
+    setWindowTitle("DrumBridge");
+    resize(828, 844);
+    for (auto line : {address, host}) {
+      pxs::setRole(line, "field");
+      line->setFixedHeight(28);
+    }
+    progress->setFixedHeight(22);
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 16, 20, 16);
+    layout->setSpacing(10);
+    auto row = [&] {
+      auto l = new QHBoxLayout;
+      l->setSpacing(10);
+      layout->addLayout(l);
+      return l;
+    };
+    auto button = [&](QHBoxLayout *l, QString text, auto fn) {
+      auto b = new QPushButton(text);
+      l->addWidget(b);
+      connect(b, &QPushButton::clicked, this, fn);
+    };
+    auto top = row();
+    auto title = new QLabel("DrumBridge");
+    pxs::setRole(title, "title");
+    top->addWidget(title);
+    top->addWidget(state);
+    top->addStretch();
+    button(top, "Importer", [this] { file(false); });
+    button(top, "Exporter", [this] { file(true); });
+    auto in = row();
+    in->addWidget(new QLabel("Entrée OSC"));
+    in->addWidget(address, 1);
+    in->addWidget(new QLabel("Port"));
+    in->addWidget(port);
+    in->addWidget(new QLabel("Canal"));
+    in->addWidget(channel);
+    auto out = row();
+    out->addWidget(new QLabel("Sortie"));
+    mode->addItems({"OSC", "MIDI"});
+    out->addWidget(mode);
+    out->addWidget(host, 1);
+    out->addWidget(dest);
+    out->addWidget(device, 1);
+    mch->setPrefix("Canal ");
+    out->addWidget(mch);
+    auto scan = new QPushButton("Actualiser");
+    out->addWidget(scan);
+    auto change = [this, scan](int m) {
+      host->setVisible(!m);
+      dest->setVisible(!m);
+      device->setVisible(m);
+      mch->setVisible(m);
+      scan->setVisible(m);
+      reset();
+      if (m)
+        refresh();
+      connectMidi();
+      if (!m)
+        info->clear();
+    };
+    connect(mode, &QComboBox::currentIndexChanged, this, change);
+    connect(device, &QComboBox::currentIndexChanged, this,
+            [this] { connectMidi(); });
+    connect(scan, &QPushButton::clicked, this, [this] {
+      refresh();
+      connectMidi();
+    });
+    connect(filter, &QCheckBox::toggled, this, [this] { reset(); });
+    connect(port, &QSpinBox::editingFinished, this, [this] { bind(); });
+    connect(&input, &QUdpSocket::readyRead, this, [this] { receive(); });
+    auto deck = row();
+    deck->addWidget(rec);
+    deck->addWidget(play);
+    deck->addWidget(stop);
+    deck->addWidget(progress, 1);
+    tick.setTimerType(Qt::PreciseTimer);
+    tick.setInterval(2);
+    connect(&tick, &QTimer::timeout, this, [this] { advance(); });
+    connect(rec, &QPushButton::clicked, this, [this] { record(); });
+    connect(stop, &QPushButton::clicked, this, [this] { finish(); });
+    connect(play, &QPushButton::clicked, this, [this] { replay(); });
+    controls();
+    pxs::setRole(table, "table");
+    table->setAlternatingRowColors(false);
+    rec->setCheckable(true);
+    play->setCheckable(true);
+    pxs::setButtonColor(rec, pxs::current().bad);
+    pxs::setButtonColor(play, pxs::current().ok);
+    pxs::setRole(progress, "signalMeter");
+    table->setHorizontalHeaderLabels(
+        {"Note IN", "Adresse OSC", "Note OUT", "Vélocité", ""});
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(34);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->setColumnWidth(3, 154);
+    table->setColumnWidth(4, 78);
+    table->setShowGrid(false);
+    layout->addWidget(table);
+    auto bar = row();
+    button(bar, "+ Ligne", [this] {
+      add({60, "/note", 60});
+      table->scrollToBottom();
+    });
+    button(bar, "− Ligne", [this] {
+      int i = table->currentRow();
+      if (i >= 0) {
+        learning = -1;
+        pads.removeAt(i);
+        table->removeRow(i);
+      }
+    });
+    button(bar, "Learn", [this] {
+      learning = learning < 0 ? table->currentRow() : -1;
+      info->setText(learning < 0 ? "Sélectionne une ligne"
+                                 : "En attente d’une frappe…");
+    });
+    bar->addStretch();
+    bar->addWidget(filter);
+    auto bottom = row();
+    bottom->addWidget(info, 1);
+    button(bottom, "Patch Max", [this] {
+      if (QMessageBox::question(
+              this, "Patch Max",
+              "Remplacer le mapping par les 16 notes du patch ?") ==
+          QMessageBox::Yes)
+        load(defaults());
+    });
+    auto timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this] {
+      for (auto &p : pads)
+        if (p.meter->value())
+          p.meter->setValue(qMax(0, p.meter->value() - 8));
+    });
+    timer->start(35);
+    if (testing) {
+      port->setValue(49302);
+      dest->setValue(49124);
+    } else {
+      port->setValue(settings.value("port", 3002).toInt());
+      address->setText(settings.value("address", "/OSCNOTEON").toString());
+      channel->setValue(settings.value("channel", 9).toInt());
+      host->setText(settings.value("host", "127.0.0.1").toString());
+      dest->setValue(settings.value("dest", 1234).toInt());
+      mch->setValue(settings.value("mch", 10).toInt());
+      filter->setChecked(settings.value("filter", false).toBool());
+    }
+    load(!testing && settings.contains("rows")
+             ? QJsonDocument::fromJson(settings.value("rows").toByteArray())
+                   .array()
+             : defaults());
+    change(0);
+    auto retry = new QTimer(this);
+    connect(retry, &QTimer::timeout, this, [this] {
+      if (input.state() != QAbstractSocket::BoundState)
+        bind();
+    });
+    if (!testing)
+      retry->start(1500);
+    bind();
+  }
+  ~Bridge() {
+    release();
+    if (testMode)
+      return;
+    settings.setValue("rows", save());
+    settings.setValue("port", port->value());
+    settings.setValue("address", address->text());
+    settings.setValue("channel", channel->value());
+    settings.setValue("host", host->text());
+    settings.setValue("dest", dest->value());
+    settings.setValue("mch", mch->value());
+    settings.setValue("filter", filter->isChecked());
+  }
+  int verify() {
+    QUdpSocket sink;
+    if (!input.isValid() || !sink.bind(QHostAddress::LocalHost, 49124,
+                                       QUdpSocket::DontShareAddress))
+      return 1;
+    auto send = [&](int n, int c = 9) {
+      auto b = osc::encode({"/OSCNOTEON", "iii", {c, n, 101}});
+      sink.writeDatagram((const char *)b.data(), b.size(),
+                         QHostAddress::LocalHost, 49302);
+      if (input.waitForReadyRead(100))
+        receive();
+    };
+    for (auto p : pads) {
+      send(p.in->value());
+      if (!sink.waitForReadyRead(200))
+        return 2;
+      auto expected = osc::encode({p.path->text().toStdString(), "i", {101}});
+      if (sink.receiveDatagram().data() !=
+          QByteArray((const char *)expected.data(), expected.size()))
+        return 3;
+    }
+    send(36);
+    if (!sink.waitForReadyRead(200))
+      return 4;
+    sink.receiveDatagram();
+    filter->setChecked(true);
+    send(36);
+    if (!sink.waitForReadyRead(200))
+      return 5;
+    sink.receiveDatagram();
+    send(36);
+    send(38, 1);
+    send(1);
+    if (sink.waitForReadyRead(100))
+      return 6;
+    qInfo() << "OSC OK";
+
+    auto wait = [](int ms) {
+      QEventLoop loop;
+      QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+      loop.exec();
+    };
+    filter->setChecked(false);
+    rec->click();
+    send(36);
+    wait(85);
+    send(38);
+    wait(20);
+    stop->click();
+    if (take.size() != 2 || take[1].ms - take[0].ms < 70)
+      return 11;
+    while (sink.hasPendingDatagrams())
+      sink.receiveDatagram();
+    play->click();
+    wait(35);
+    auto check = [&](std::string path) {
+      if (!sink.hasPendingDatagrams())
+        return false;
+      auto b = osc::encode({path, "i", {101}});
+      return sink.receiveDatagram().data() ==
+             QByteArray((const char *)b.data(), b.size());
+    };
+    if (!check("/kick") || sink.hasPendingDatagrams())
+      return 12;
+    wait(120);
+    if (!check("/snare") || transport != Idle)
+      return 13;
+    play->click();
+    wait(25);
+    stop->click();
+    wait(100);
+    if (!check("/kick") || sink.hasPendingDatagrams())
+      return 14;
+    rec->click();
+    send(36);
+    wait(100);
+    stop->click();
+    qInfo() << "REC + replay + stop OK";
+    mode->setCurrentIndex(1);
+    if (!cable) {
+      qWarning() << info->text();
+      return 7;
+    }
+    RtMidiIn receiver;
+    unsigned i = 0;
+    for (; i < receiver.getPortCount(); ++i)
+      if (receiver.getPortName(i).find("DrumBridgeTest") != std::string::npos)
+        break;
+    if (i == receiver.getPortCount())
+      return 8;
+    receiver.openPort(i);
+    play->click();
+    QEventLoop loop;
+    QTimer::singleShot(200, &loop, &QEventLoop::quit);
+    loop.exec();
+    std::vector<unsigned char> bytes;
+    receiver.getMessage(&bytes);
+    if (bytes != msg::noteOn(10, 36, 101))
+      return 9;
+    receiver.getMessage(&bytes);
+    if (bytes != msg::noteOff(10, 36))
+      return 10;
+    qInfo() << "MIDI OK";
+    if (qApp->arguments().contains("--full")) {
+      mode->setCurrentIndex(0);
+      rec->click();
+      send(36);
+      wait(30200);
+      if (duration != limit || transport != Idle || take.size() != 1)
+        return 15;
+      qInfo() << "30 s OK";
+    }
+    return 0;
+  }
+};
+int main(int argc, char **argv) {
+  QApplication app(argc, argv);
+  app.setOrganizationName("PixelStereo");
+  app.setApplicationName("DrumBridge");
+  pxs::apply(app, pxs::graphite());
+  bool verify = app.arguments().contains("--self-test");
+  midi::setClientName(verify ? "DrumBridgeTest" : "DrumBridge");
+  Bridge bridge(verify);
+  if (verify)
+    return bridge.verify();
+  bridge.show();
+  return app.exec();
+}
