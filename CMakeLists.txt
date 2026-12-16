@@ -23,7 +23,7 @@ elseif(WIN32)
   target_sources(DrumBridge PRIVATE assets/app.rc)
   target_include_directories(DrumBridge PRIVATE assets)
 endif()
-target_link_libraries(DrumBridge PRIVATE pxs::theme pxs::widgets Qt6::Widgets Qt6::Network pxs::midi pxs-core::osc)
+target_link_libraries(DrumBridge PRIVATE pxs::theme pxs::widgets pxs::filterview pxs-core::app Qt6::Widgets Qt6::Network pxs::midi pxs-core::osc)
 target_include_directories(DrumBridge PRIVATE third_party/pxs-qt/third_party/pxs-core/third_party/rtmidi)
 set_target_properties(DrumBridge PROPERTIES OUTPUT_NAME "Midi-Osc" MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.DrumBridge
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}" MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
