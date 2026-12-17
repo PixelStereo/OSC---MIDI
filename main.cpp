@@ -170,7 +170,7 @@ class Bridge : public QWidget {
   QSet<int> active;
   int learning = -1;
   bool testMode;
-  QSettings settings{"PixelStereo", "DrumBridge"};
+  QSettings settings{"PixelStereo", "Midi-Osc"};
   void bind() {
     input.close();
     bool ok =
@@ -245,7 +245,7 @@ class Bridge : public QWidget {
     std::string err;
     bool ok = device->currentData().toBool()
                   ? cable->openVirtual(
-                        testMode ? "DrumBridgeTest" : "Midi<->Osc", &err)
+                        testMode ? "MidiOscTest" : "Midi<->Osc", &err)
                   : cable->open(device->currentText().toStdString(), &err);
     if (!ok) {
       cable.reset();
@@ -386,7 +386,7 @@ class Bridge : public QWidget {
   QLabel *fileName = new QLabel("Aucune prise");
   QString folder =
       QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
-      "/DrumBridge/Recordings";
+      "/Midi-Osc/Recordings";
   bool unsaved = false;
   QString suggested(QString ext) {
     return QDir(folder).filePath(
@@ -404,7 +404,7 @@ class Bridge : public QWidget {
         a.append(e.channel);
       rows.append(a);
     }
-    return QJsonDocument(QJsonObject{{"format", "DrumBridge.take"},
+    return QJsonDocument(QJsonObject{{"format", "MidiOsc.take"},
                                      {"durationMs", duration},
                                      {"events", rows}})
         .toJson(QJsonDocument::Compact);
@@ -545,7 +545,7 @@ class Bridge : public QWidget {
     auto o = QJsonDocument::fromJson(f.readAll()).object();
     int length = o.value("durationMs").toInt(-1);
     auto rows = o.value("events").toArray();
-    if (o.value("format").toString() != "DrumBridge.take" || length < 1 ||
+    if (o.value("format").toString() != "MidiOsc.take" || length < 1 ||
         length > limit || rows.empty())
       return false;
     QVector<Event> candidate;
@@ -1920,7 +1920,7 @@ public:
     RtMidiIn receiver;
     unsigned i = 0;
     for (; i < receiver.getPortCount(); ++i)
-      if (receiver.getPortName(i).find("DrumBridgeTest") != std::string::npos)
+      if (receiver.getPortName(i).find("MidiOscTest") != std::string::npos)
         break;
     if (i == receiver.getPortCount())
       return 8;
@@ -2042,10 +2042,10 @@ int main(int argc, char **argv) {
   app.setApplicationName("Midi-Osc");
   app.setWindowIcon(QIcon(":/assets/midi-osc.png"));
   app.setApplicationDisplayName("Midi<->Osc");
-  app.setApplicationVersion(DRUMBRIDGE_VERSION);
+  app.setApplicationVersion(MIDIOSC_VERSION);
   pxs::apply(app, pxs::graphite());
   bool verify = app.arguments().contains("--self-test");
-  midi::setClientName(verify ? "DrumBridgeTest" : "Midi<->Osc");
+  midi::setClientName(verify ? "MidiOscTest" : "Midi<->Osc");
   Bridge bridge(verify);
   if (verify)
     return bridge.verify();

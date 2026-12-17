@@ -62,7 +62,7 @@ A preset is kept in the project and stores the mapping rows, their input and out
 
 ## Record and loop
 
-Click **REC** to capture up to 30 seconds of incoming events before mapping. Click **Stop** to finish early. Each non-empty take is saved automatically as a timestamped JSON file under your Documents folder in `DrumBridge/Recordings`.
+Click **REC** to capture up to 30 seconds of incoming events before mapping. Click **Stop** to finish early. Each non-empty take is saved automatically as a timestamped JSON file under your Documents folder in `Midi-Osc/Recordings`.
 
 - **Replay** uses the current mapping and the original timing. Live input remains active.
 - **Loop** repeats the entire take, including silence. Clear the checkbox to finish the current pass or click **Stop** to end playback immediately.

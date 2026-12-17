@@ -27,7 +27,7 @@ For the full virtual MIDI and 30-second recording test on macOS, run the followi
 Clone the repository with submodules as above. Open a Visual Studio 2022 developer prompt. Add the Qt MSVC directory to CMAKE_PREFIX_PATH and its bin directory to PATH.
 
     cmake -S . -B build -A x64
-    cmake --build build --config Release --target DrumBridge
+    cmake --build build --config Release --target MidiOsc
     ctest --test-dir build -C Release --output-on-failure
     windeployqt --release build/Release/Midi-Osc.exe
 
