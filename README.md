@@ -32,21 +32,37 @@ The input currently supports **OSC Note On and Note Off**. Direct MIDI input, Co
 ## Connect Interface2
 
 1. Set the converter’s OSC destination to the IP address of the computer running Midi&lt;-&gt;Osc. The default UDP port is **3002**. Use `127.0.0.1` only when the sender runs on the same computer.
-2. Match the input channel to the first number in the incoming message. The default is **9**. The app uses that number exactly as received.
+2. Match the input channel to the first number in the incoming message. The default is **9**. The app uses that number exactly as received. A row can listen to another channel.
 3. Select your output.
    - **MIDI** — choose an output port. On macOS and Linux, you can select the virtual Midi&lt;-&gt;Osc port as an input in your DAW. On Windows, choose an existing MIDI output.
    - **OSC** — enter the receiver’s IP address and UDP port. The default is `127.0.0.1:1234`.
-4. Hold **Test** on a row to send velocity 100, then release it. This tests the output independently of Interface2. Trigger the corresponding input on the converter to check the complete route.
+4. Click **Test**, at the left of a row, to play it: velocity 100, then back to 0 after 100 ms, through the row’s filters. This tests the output independently of Interface2. Trigger the corresponding input on the converter to check the complete route.
 
 ## Map notes
 
-Select a row, click **Learn**, then trigger the input you want to assign. Set the OSC address, output note and MIDI channel. Choose **Global** to follow the main output channel (10 by default), or choose **1–16** for an individual route. Export your mapping to reuse it in another setup.
+Select a row, click **Learn**, then trigger the input you want to assign. Learn takes the note and its input channel. Under **Canal IN**, **Global** follows the channel of the OSC input, or choose **0–16** to give the row its own. Set the OSC address, output note and output channel. Choose **Global** to follow the main output channel (10 by default), or choose **1–16** for an individual route.
 
 The meter holds the last velocity until a release arrives. A Note On with velocity zero also releases the note. If a release is missing, use the release button at the bottom of the window before changing destinations. The optional repeat filter suppresses consecutive identical Note On values on each row.
 
+### Filter velocities
+
+Click **Filtres** on a row, then **Add filter**. All the Pixel Stereo filters are available, and they run from top to bottom. Remap, Curve, Clamp, Math, Steps and Threshold map the velocity of each Note On, and releases pass through unchanged. As soon as a chain holds another filter (Delay, Hold, Envelope, Toggle…), the row follows the note as a signal: its velocity while held, then 0, and the release goes through the chain too. OSC receives every new value. MIDI sends Note On when the value leaves 0, polyphonic key pressure for later changes, and Note Off when it returns to 0. A hit filtered down to 0 sends nothing, and neither does its release. Replay, **Test** and **Export MIDI** use the same filters.
+
+### Undo and redo
+
+**Annuler** and **Rétablir** (⌘Z and ⇧⌘Z on macOS) cover rows, filters, channels, network and output settings and presets. Opening a project starts a new history. Recordings are not part of it.
+
+### Projects
+
+**Enregistrer le projet** writes a `.midiosc` file (the pxs-core project format) holding the mapping, filters, channels, network settings, MIDI output and presets. **Ouvrir un projet…** restores them. The app also reopens your last session.
+
+### Presets
+
+A preset is kept in the project and stores the mapping rows, their input and output channels and filters, the input channel, the main output channel and the repeat filter. Network settings and the MIDI port stay as they are when you recall one. **Enregistrer sous…** creates a preset and **Enregistrer** updates the selected one.
+
 ## Record and loop
 
-Click **REC** to capture up to 30 seconds of incoming events before mapping. Click **Stop** to finish early. Each non-empty take is saved automatically as a timestamped JSON file under your Documents folder in `DrumBridge/Recordings`.
+Click **REC** to capture up to 30 seconds of incoming events before mapping. Click **Stop** to finish early. Each non-empty take is saved automatically as a timestamped JSON file under your Documents folder in `Midi-Osc/Recordings`.
 
 - **Replay** uses the current mapping and the original timing. Live input remains active.
 - **Loop** repeats the entire take, including silence. Clear the checkbox to finish the current pass or click **Stop** to end playback immediately.

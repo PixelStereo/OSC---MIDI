@@ -46,9 +46,9 @@ if [[ $(uname -s) == Darwin ]]; then
   opts+=("-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=$(cd "$build" && pwd)/test-bin")
 fi
 build_step "Configuration CMake · $version"
-cmake -S "$source_dir" -B "$build" -G Ninja "${opts[@]}" -DCMAKE_BUILD_TYPE=Release -DDRUMBRIDGE_VERSION="$version"
+cmake -S "$source_dir" -B "$build" -G Ninja "${opts[@]}" -DCMAKE_BUILD_TYPE=Release -DMIDIOSC_VERSION="$version"
 build_step "Compilation · ${JOBS:-4} tâches en parallèle"
-cmake --build "$build" --target DrumBridge --parallel "${JOBS:-4}"
+cmake --build "$build" --target MidiOsc --parallel "${JOBS:-4}"
 build_step "Tests de routage et d’enregistrement"
 ctest --test-dir "$build" --output-on-failure
 if [[ $(uname -s) == Darwin ]]; then
