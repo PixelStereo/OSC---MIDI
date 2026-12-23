@@ -20,7 +20,7 @@ using FilterChain = pxs::filterview::FilterChain;
 std::vector<pf::StageView> views(const FilterChain &chain) {
   std::vector<pf::StageView> result;
   for (const auto &f : chain)
-    result.push_back({f.kind, f.enabled, f.a, f.b, f.c, f.d, f.op, &f.curve});
+    result.push_back(pf::StageView::of(f));
   return result;
 }
 // A chain with a filter that remembers or takes time follows the note as a
@@ -878,7 +878,7 @@ class Bridge : public QWidget {
     signal.tooltip = "Vélocité de la note. Avec un filtre temporel, le "
                      "relâchement traverse aussi la chaîne.";
     signal.text = [](double v) { return QString::number(std::lround(v * 127)); };
-        auto invert = pxs::core::interaction::Stage::made(pf::Kind::Math);
+    auto invert = pxs::core::interaction::Stage::made(pf::Kind::Math);
     invert.name = "Inverser";
     invert.op = pf::MathOp::OneMinus;
     signal.invert = {invert};
