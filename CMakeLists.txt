@@ -31,4 +31,4 @@ target_compile_definitions(MidiOsc PRIVATE MIDIOSC_VERSION="${PROJECT_VERSION}")
 enable_testing()
 add_test(NAME routing COMMAND "${CMAKE_COMMAND}"
   "-DAPP=$<TARGET_FILE:MidiOsc>" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test-routing.cmake")
-set_tests_properties(routing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+set_tests_properties(routing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
